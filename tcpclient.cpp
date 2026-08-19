@@ -10358,9 +10358,11 @@ void tcpClient::onTableHeaderClicked(int logicalIndex)
             }
         }
         
+        // 用明确的“（清除筛选）”选项替代空白项，避免与“空托盘搬入/搬出”等以“空”开头的状态混淆
+        const QString clearOption = QStringLiteral("（清除筛选）");
         QStringList valueList = uniqueValues.values();
         valueList.sort();
-        valueList.prepend(""); // 添加空选项表示清除筛选
+        valueList.prepend(clearOption);
         
         bool ok;
         QString selectedValue;
@@ -10372,7 +10374,7 @@ void tcpClient::onTableHeaderClicked(int logicalIndex)
         if (valueList.size() > 1 && valueList.size() <= 20) {
             // 如果唯一值数量较少，使用下拉选择
             selectedValue = QInputDialog::getItem(this, QString("筛选%1").arg(columnName),
-                                                  QString("请选择%1（选择空值清除筛选）：").arg(columnName),
+                                                  QString("请选择%1（选择【清除筛选】可取消筛选）：").arg(columnName),
                                                   valueList, currentIdx, false, &ok);
         } else {
             // 如果唯一值数量较多，使用文本输入
@@ -10382,7 +10384,7 @@ void tcpClient::onTableHeaderClicked(int logicalIndex)
         }
         
         if (ok) {
-            if (selectedValue.isEmpty()) {
+            if (selectedValue.isEmpty() || selectedValue == clearOption) {
                 m_tableFilters.remove(logicalIndex);
                 appendToLog(QString("已清除%1筛选").arg(columnName), false);
             } else {
