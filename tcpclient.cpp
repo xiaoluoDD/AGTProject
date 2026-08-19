@@ -7379,60 +7379,57 @@ void tcpClient::processHexData(const QByteArray &data, bool ackAlreadySent)
 
             // 如果找到车型信息，添加到表格
             if (!vehicleName.isEmpty()) {
-                // 插入到第一行（最新记录在上）
-                ui->tableWidget->insertRow(0);
-                
-                // 滑槽号（实托盘1-3显示为1-3，空托盘1-3显示为4-6）
-                // 映射为实际滑槽号：1->2001, 2->2002, 3->2003, 4->2103, 5->2102, 6->2101
+                // 映射为实际滑槽号；空托盘数量为0
                 int actualSlotNo = mapSlotNumberToActualSlot(tray.slotNo);
-                QString slotNoStr = QString::number(actualSlotNo);
-                QTableWidgetItem* item0 = new QTableWidgetItem(slotNoStr);
-                item0->setTextAlignment(Qt::AlignCenter);
-                ui->tableWidget->setItem(0, 0, item0);
-                
-                // 状态
-                QTableWidgetItem* item1 = new QTableWidgetItem(tray.statusStr);
-                item1->setTextAlignment(Qt::AlignCenter);
-                ui->tableWidget->setItem(0, 1, item1);
-                
-                // 车型代码
-                QTableWidgetItem* item2 = new QTableWidgetItem(vehicleCode);
-                item2->setTextAlignment(Qt::AlignCenter);
-                ui->tableWidget->setItem(0, 2, item2);
-                
-                // 车型名称
-                QTableWidgetItem* item3 = new QTableWidgetItem(vehicleName);
-                item3->setTextAlignment(Qt::AlignCenter);
-                ui->tableWidget->setItem(0, 3, item3);
-                
-                // 数量 - 空托盘的数量应该为0
-                int displayCount = count;
-                if (!tray.isRealTray && (tray.statusStr == "空托盘搬入" || tray.statusStr == "空托盘搬出")) {
-                    displayCount = 0;
-                }
-                QTableWidgetItem* item4 = new QTableWidgetItem(QString::number(displayCount));
-                item4->setTextAlignment(Qt::AlignCenter);
-                ui->tableWidget->setItem(0, 4, item4);
-                
-                // 时间
-                QTableWidgetItem* item5 = new QTableWidgetItem(currentTime);
-                item5->setTextAlignment(Qt::AlignCenter);
-                ui->tableWidget->setItem(0, 5, item5);
-                
-                // 保存到数据库 - 空托盘的数量应该为0
+                int slotNoInt = actualSlotNo; // 使用映射后的实际滑槽号
                 int saveCount = count;
                 if (!tray.isRealTray && (tray.statusStr == "空托盘搬入" || tray.statusStr == "空托盘搬出")) {
                     saveCount = 0;
                 }
-                int slotNoInt = actualSlotNo; // 使用映射后的实际滑槽号
+
+                // 数据始终写库并进入当前班次表（筛选只影响数据表格展示）
                 qDebug() << QString("processHexData: 准备保存数据 - slotNoStr=%1, slotNoInt=%2, tray.slotNo=%3, isRealTray=%4")
-                            .arg(slotNoStr).arg(slotNoInt).arg(tray.slotNo).arg(tray.isRealTray);
+                            .arg(slotNoInt).arg(slotNoInt).arg(tray.slotNo).arg(tray.isRealTray);
                 insertDataRecord(slotNoInt, tray.statusStr, vehicleName, vehicleCode, saveCount, currentTime, QString(), plcStripeBatchId);
-                
-                // 给当前班次表格添加记录（与同报文其它托盘行同色）
                 addDataToCurrentShiftTable(slotNoInt, tray.statusStr, vehicleCode, vehicleName, saveCount, currentTime, plcStripeBatchId);
-                
-                appendToLog(QString("托盘%1数据已添加到表格 - %2, 车型: %3").arg(slotNoStr).arg(tray.statusStr).arg(vehicleName), false);
+                appendToLog(QString("托盘%1数据已添加到表格 - %2, 车型: %3").arg(slotNoInt).arg(tray.statusStr).arg(vehicleName), false);
+
+                // 数据表格：命中当前筛选条件才插入（筛选时表格由 SQL 重建，实时行需手动校验）
+                if (matchesActiveTableFilter(slotNoInt, tray.statusStr, vehicleCode, vehicleName, saveCount, currentTime)) {
+                    // 插入到第一行（最新记录在上）
+                    ui->tableWidget->insertRow(0);
+
+                    // 滑槽号（实托盘1-3显示为1-3，空托盘1-3显示为4-6）
+                    QString slotNoStr = QString::number(actualSlotNo);
+                    QTableWidgetItem* item0 = new QTableWidgetItem(slotNoStr);
+                    item0->setTextAlignment(Qt::AlignCenter);
+                    ui->tableWidget->setItem(0, 0, item0);
+
+                    // 状态
+                    QTableWidgetItem* item1 = new QTableWidgetItem(tray.statusStr);
+                    item1->setTextAlignment(Qt::AlignCenter);
+                    ui->tableWidget->setItem(0, 1, item1);
+
+                    // 车型代码
+                    QTableWidgetItem* item2 = new QTableWidgetItem(vehicleCode);
+                    item2->setTextAlignment(Qt::AlignCenter);
+                    ui->tableWidget->setItem(0, 2, item2);
+
+                    // 车型名称
+                    QTableWidgetItem* item3 = new QTableWidgetItem(vehicleName);
+                    item3->setTextAlignment(Qt::AlignCenter);
+                    ui->tableWidget->setItem(0, 3, item3);
+
+                    // 数量（空托盘为0）
+                    QTableWidgetItem* item4 = new QTableWidgetItem(QString::number(saveCount));
+                    item4->setTextAlignment(Qt::AlignCenter);
+                    ui->tableWidget->setItem(0, 4, item4);
+
+                    // 时间
+                    QTableWidgetItem* item5 = new QTableWidgetItem(currentTime);
+                    item5->setTextAlignment(Qt::AlignCenter);
+                    ui->tableWidget->setItem(0, 5, item5);
+                }
                 
                 // 如果是实托盘搬出：更新可视化 / 总成指示表实际行；便次统计对本条PLC指令只计1次
                 // 根据字节位置确定放置位置：第5个字节->位置0，第6个字节->位置1，第7个字节->位置2
@@ -10249,6 +10246,39 @@ void tcpClient::loadDataRecordsFromDb() {
 }
 
 /**
+ * @brief 判断一条新记录是否命中当前数据表格的筛选条件
+ * @note 数据表格筛选在应用筛选时由 SQL 重建；实时到达的 PLC/ED 数据直接插入表格时，
+ *       需要按同一套规则手动校验，避免不符合筛选条件的记录出现在界面里（数据仍正常写库）。
+ */
+bool tcpClient::matchesActiveTableFilter(int slotNo, const QString &status, const QString &modelCode,
+                                         const QString &modelName, int count, const QString &time) const
+{
+    if (m_tableFilters.isEmpty()) {
+        return true;
+    }
+    if (m_tableFilters.contains(0) && QString::number(slotNo) != m_tableFilters.value(0)) {
+        return false;
+    }
+    if (m_tableFilters.contains(1) && status != m_tableFilters.value(1)) {
+        return false;
+    }
+    if (m_tableFilters.contains(2) && modelCode != m_tableFilters.value(2)) {
+        return false;
+    }
+    if (m_tableFilters.contains(3) && modelName != m_tableFilters.value(3)) {
+        return false;
+    }
+    if (m_tableFilters.contains(4) && QString::number(count) != m_tableFilters.value(4)) {
+        return false;
+    }
+    if (m_tableFilters.contains(5) && !time.startsWith(m_tableFilters.value(5))) {
+        return false;
+    }
+    return true;
+}
+
+
+/**
  * @brief 表格表头点击处理（筛选功能）
  * @param logicalIndex 列索引
  */
@@ -10334,11 +10364,16 @@ void tcpClient::onTableHeaderClicked(int logicalIndex)
         
         bool ok;
         QString selectedValue;
+        // 高亮当前已有的筛选值，避免直接按确定误清除筛选
+        int currentIdx = valueList.indexOf(currentFilter);
+        if (currentIdx < 0) {
+            currentIdx = 0;
+        }
         if (valueList.size() > 1 && valueList.size() <= 20) {
             // 如果唯一值数量较少，使用下拉选择
             selectedValue = QInputDialog::getItem(this, QString("筛选%1").arg(columnName),
                                                   QString("请选择%1（选择空值清除筛选）：").arg(columnName),
-                                                  valueList, 0, false, &ok);
+                                                  valueList, currentIdx, false, &ok);
         } else {
             // 如果唯一值数量较多，使用文本输入
             selectedValue = QInputDialog::getText(this, QString("筛选%1").arg(columnName),
@@ -13076,41 +13111,44 @@ bool tcpClient::processSingleJsonObject(const QString &jsonString, bool saveToTa
     
     // 给数据表格添加记录（只有当saveToTable为true时才添加）
     if (saveToTable && !modelName.isEmpty() && !modelCode.isEmpty()) {
-        // 插入到第一行（最新记录在上）
-        ui->tableWidget->insertRow(0);
-        
-        // 滑槽号（使用映射后的实际滑槽号）
-        QTableWidgetItem* item0 = new QTableWidgetItem(QString::number(actualSlotNumber));
-        item0->setTextAlignment(Qt::AlignCenter);
-        ui->tableWidget->setItem(0, 0, item0);
-        
-        // 状态
-        QTableWidgetItem* item1 = new QTableWidgetItem(status);
-        item1->setTextAlignment(Qt::AlignCenter);
-        ui->tableWidget->setItem(0, 1, item1);
-        
-        // 车型代码
-        QTableWidgetItem* item2 = new QTableWidgetItem(modelCode);
-        item2->setTextAlignment(Qt::AlignCenter);
-        ui->tableWidget->setItem(0, 2, item2);
-        
-        // 车型名称
-        QTableWidgetItem* item3 = new QTableWidgetItem(modelName);
-        item3->setTextAlignment(Qt::AlignCenter);
-        ui->tableWidget->setItem(0, 3, item3);
-        
-        // 数量
-        QTableWidgetItem* item4 = new QTableWidgetItem(QString::number(count));
-        item4->setTextAlignment(Qt::AlignCenter);
-        ui->tableWidget->setItem(0, 4, item4);
-        
-        // 时间
-        QTableWidgetItem* item5 = new QTableWidgetItem(currentTime);
-        item5->setTextAlignment(Qt::AlignCenter);
-        ui->tableWidget->setItem(0, 5, item5);
-        
-        // 保存到数据库（使用映射后的实际滑槽号）；标记 ed，当前班次四表不写入（仅 PLC 进当前班次表）
+        // 数据始终写库（筛选只影响数据表格展示）
         insertDataRecord(actualSlotNumber, status, modelName, modelCode, count, currentTime, QStringLiteral("ed"));
+
+        // 数据表格：命中当前筛选条件才插入（筛选时表格由 SQL 重建，实时行需手动校验）
+        if (matchesActiveTableFilter(actualSlotNumber, status, modelCode, modelName, count, currentTime)) {
+            // 插入到第一行（最新记录在上）
+            ui->tableWidget->insertRow(0);
+
+            // 滑槽号（使用映射后的实际滑槽号）
+            QTableWidgetItem* item0 = new QTableWidgetItem(QString::number(actualSlotNumber));
+            item0->setTextAlignment(Qt::AlignCenter);
+            ui->tableWidget->setItem(0, 0, item0);
+
+            // 状态
+            QTableWidgetItem* item1 = new QTableWidgetItem(status);
+            item1->setTextAlignment(Qt::AlignCenter);
+            ui->tableWidget->setItem(0, 1, item1);
+
+            // 车型代码
+            QTableWidgetItem* item2 = new QTableWidgetItem(modelCode);
+            item2->setTextAlignment(Qt::AlignCenter);
+            ui->tableWidget->setItem(0, 2, item2);
+
+            // 车型名称
+            QTableWidgetItem* item3 = new QTableWidgetItem(modelName);
+            item3->setTextAlignment(Qt::AlignCenter);
+            ui->tableWidget->setItem(0, 3, item3);
+
+            // 数量
+            QTableWidgetItem* item4 = new QTableWidgetItem(QString::number(count));
+            item4->setTextAlignment(Qt::AlignCenter);
+            ui->tableWidget->setItem(0, 4, item4);
+
+            // 时间
+            QTableWidgetItem* item5 = new QTableWidgetItem(currentTime);
+            item5->setTextAlignment(Qt::AlignCenter);
+            ui->tableWidget->setItem(0, 5, item5);
+        }
 
         appendToLog(QString("滑槽指令数据已添加到表格 - %1, 车型: %2").arg(status).arg(modelName), false);
         

@@ -162,6 +162,8 @@ private slots:
     void applyTableFilter(); ///< 应用表格筛选
     void clearTableFilter(); ///< 清除表格筛选
     void updateTableHeaderFilterIndicator(); ///< 更新表头筛选指示器
+    bool matchesActiveTableFilter(int slotNo, const QString &status, const QString &modelCode,
+                                  const QString &modelName, int count, const QString &time) const; ///< 判断新记录是否命中当前数据表格筛选（实时插入时使用）
 
     // 车型绑定表格操作槽函数
     void onAddVehicleClicked();   ///< 添加车型按钮点击处理
