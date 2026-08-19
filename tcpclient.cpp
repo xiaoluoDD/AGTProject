@@ -10439,15 +10439,8 @@ void tcpClient::applyTableFilter()
         // 时间列存 VARCHAR，用前缀匹配日期（与原先 split 取日期一致）
         sql += QStringLiteral(" AND time LIKE ?");
         binds << (m_tableFilters.value(5) + QStringLiteral("%"));
-    } else {
-        // 未指定时间筛选时（无论是否按其它列筛选）都限制近 30 天：
-        // 避免“按状态/车型筛选”变成全表查询，出现比默认视图记录还多的异常现象；
-        // 查更早日期请用表头时间筛选
-        const QString fromTime = QDate::currentDate().addDays(-30).toString(QStringLiteral("yyyy-MM-dd"))
-                                 + QStringLiteral(" 00:00:00");
-        sql += QStringLiteral(" AND time >= ?");
-        binds << fromTime;
     }
+    // 数据表格默认显示全部记录（不限制近 30 天）；时间列筛选用于查具体日期
 
     sql += QStringLiteral(" ORDER BY time DESC");
 
