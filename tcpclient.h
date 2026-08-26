@@ -547,6 +547,8 @@ private:
     QSet<int> m_productionInstructionPlcInTransitFailedRows; ///< PLC路上区对比失败行（0-6）
     QMap<int, QString> m_productionInstructionServerRowTimes; ///< 生产指示行记录时间（最后收到车型时间）
     QMap<int, QString> m_productionInstructionPlcRowTimes; ///< PLC行记录时间（左侧确认时间）
+    QString m_lastProductionInstructionCompareSignature; ///< 最近一次PLC空托盘对比报文签名
+    QDateTime m_lastProductionInstructionCompareTime; ///< 最近一次PLC空托盘对比时间
     static constexpr int kProductionInstructionRowCount = 500; ///< 生产指示/PLC表格固定行数
     QPushButton* pushButtonOvertimeTime; ///< 加班时间选择按钮
     QPushButton* pushButtonSaveAssemblyIndicator; ///< 保存总装指示表按钮

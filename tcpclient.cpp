@@ -133,6 +133,7 @@ QString formatProductionLineFromJson(const QJsonValue &lineValue)
     return lineStr;
 }
 
+
 QString parseAssemblyIdFromJsonObject(const QJsonObject &item)
 {
     QString assemblyId = item.value(QStringLiteral("assembly_id")).toString().trimmed();
@@ -3473,6 +3474,20 @@ void tcpClient::compareProductionInstructionPlcWithEmptyTrayIn(const QStringList
         return;
     }
 
+    // PLC可能在同一搬运动作中重复发送相同三车型报文，一次重发不能再次消耗黄色行。
+    const QString compareSignature = plcModelNames.join(QStringLiteral("\x1f"));
+    const QDateTime now = QDateTime::currentDateTime();
+    if (compareSignature == m_lastProductionInstructionCompareSignature
+        && m_lastProductionInstructionCompareTime.isValid()
+        && m_lastProductionInstructionCompareTime.msecsTo(now) <= 5000) {
+        appendToLog(QStringLiteral("生产指示对比：忽略5秒内重复的空托盘三车型报文（%1 / %2 / %3）")
+                        .arg(plcModelNames.value(0), plcModelNames.value(1), plcModelNames.value(2)),
+                    false);
+        return;
+    }
+    m_lastProductionInstructionCompareSignature = compareSignature;
+    m_lastProductionInstructionCompareTime = now;
+
     int targetRow = -1;
     const int rowCount = m_productionInstructionPlcTable->rowCount();
     for (int row = ProductionInstructionColumn::kDataStartRow; row < rowCount; ++row) {
@@ -5148,7 +5163,8 @@ void tcpClient::saveProductionInstructionErrorsToDb()
         "INSERT INTO production_instruction_errors (seq_no, error_time, error_message) VALUES (?, ?, ?)"));
 
     const int rowCount = m_productionInstructionErrorTable->rowCount();
-    for (int row = 0; row < rowCount; ++row) {
+    // 当前UI第0行是最新记录，反向写入数据库以保持自增id的时间顺序。
+    for (int row = rowCount - 1; row >= 0; --row) {
         QTableWidgetItem *seqItem = m_productionInstructionErrorTable->item(row, 0);
         QTableWidgetItem *timeItem = m_productionInstructionErrorTable->item(row, 1);
         QTableWidgetItem *msgItem = m_productionInstructionErrorTable->item(row, 2);
@@ -5189,7 +5205,7 @@ void tcpClient::loadProductionInstructionErrorsFromDb()
     QSqlQuery query(db);
     if (!query.exec(QStringLiteral(
             "SELECT seq_no, error_time, error_message "
-            "FROM production_instruction_errors ORDER BY id"))) {
+            "FROM production_instruction_errors ORDER BY id DESC"))) {
         qWarning() << "加载生产指示报错记录表失败:" << query.lastError().text();
         return;
     }
@@ -5435,7 +5451,8 @@ void tcpClient::appendProductionInstructionErrorRecord(int seqNo, const QString 
         return;
     }
 
-    const int row = m_productionInstructionErrorTable->rowCount();
+    // 最新错误始终显示在最上方。
+    const int row = 0;
     m_productionInstructionErrorTable->insertRow(row);
 
     QTableWidgetItem *seqItem = new QTableWidgetItem(QString::number(seqNo));
@@ -5505,8 +5522,8 @@ void tcpClient::setupProductionInstructionHistoryRecordDialog()
 
     m_productionInstructionHistoryRecordDialog = new QDialog(this);
     m_productionInstructionHistoryRecordDialog->setWindowTitle(QStringLiteral("历史记录"));
-    m_productionInstructionHistoryRecordDialog->setMinimumSize(1000, 600);
-    m_productionInstructionHistoryRecordDialog->resize(1100, 700);
+    m_productionInstructionHistoryRecordDialog->setMinimumSize(1280, 700);
+    m_productionInstructionHistoryRecordDialog->resize(1600, 900);
     m_productionInstructionHistoryRecordDialog->setAttribute(Qt::WA_DeleteOnClose, false);
 
     QVBoxLayout *mainLayout = new QVBoxLayout(m_productionInstructionHistoryRecordDialog);
@@ -5556,7 +5573,13 @@ void tcpClient::setupProductionInstructionHistoryRecordDialog()
     m_productionInstructionHistoryTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_productionInstructionHistoryTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_productionInstructionHistoryTable->verticalHeader()->setVisible(false);
-    m_productionInstructionHistoryTable->horizontalHeader()->setStretchLastSection(true);
+    m_productionInstructionHistoryTable->setWordWrap(false);
+    m_productionInstructionHistoryTable->setTextElideMode(Qt::ElideNone);
+    m_productionInstructionHistoryTable->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    m_productionInstructionHistoryTable->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_productionInstructionHistoryTable->verticalHeader()->setDefaultSectionSize(38);
+    m_productionInstructionHistoryTable->horizontalHeader()->setMinimumSectionSize(60);
+    m_productionInstructionHistoryTable->horizontalHeader()->setStretchLastSection(false);
     mainLayout->addWidget(m_productionInstructionHistoryTable, 1);
 
     connect(m_productionInstructionHistoryDateModeCombo,
@@ -5699,6 +5722,9 @@ void tcpClient::loadProductionInstructionHistoryRecords()
             for (int col = 0; col < cellTexts.size(); ++col) {
                 QTableWidgetItem *item = new QTableWidgetItem(cellTexts.value(col));
                 item->setTextAlignment(Qt::AlignCenter);
+                if (!cellTexts.value(col).isEmpty()) {
+                    item->setToolTip(cellTexts.value(col));
+                }
                 if (hasStatusBrush && col >= 5) {
                     item->setBackground(statusBrush);
                 }
@@ -5709,7 +5735,7 @@ void tcpClient::loadProductionInstructionHistoryRecords()
                 const QString text = query.value(col).toString();
                 QTableWidgetItem *item = new QTableWidgetItem(text);
                 item->setTextAlignment(Qt::AlignCenter);
-                if (typeKey == QStringLiteral("errors") && col == 2 && !text.isEmpty()) {
+                if (!text.isEmpty()) {
                     item->setToolTip(text);
                 }
                 m_productionInstructionHistoryTable->setItem(row, col, item);
@@ -5723,32 +5749,37 @@ void tcpClient::loadProductionInstructionHistoryRecords()
 
     if (typeKey == QStringLiteral("server")) {
         historyHeader->setSectionResizeMode(0, QHeaderView::Fixed);
-        m_productionInstructionHistoryTable->setColumnWidth(0, 50);
-        historyHeader->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+        m_productionInstructionHistoryTable->setColumnWidth(0, 70);
+        historyHeader->setSectionResizeMode(1, QHeaderView::Fixed);
+        m_productionInstructionHistoryTable->setColumnWidth(1, 190);
         historyHeader->setSectionResizeMode(2, QHeaderView::Fixed);
-        m_productionInstructionHistoryTable->setColumnWidth(2, 50);
-        historyHeader->setSectionResizeMode(3, QHeaderView::Stretch);
-        historyHeader->setSectionResizeMode(4, QHeaderView::Stretch);
-        historyHeader->setSectionResizeMode(5, QHeaderView::Stretch);
+        m_productionInstructionHistoryTable->setColumnWidth(2, 100);
+        for (int col = 3; col <= 5; ++col) {
+            historyHeader->setSectionResizeMode(col, QHeaderView::Fixed);
+            m_productionInstructionHistoryTable->setColumnWidth(col, 240);
+        }
     } else if (typeKey == QStringLiteral("plc")) {
         historyHeader->setSectionResizeMode(0, QHeaderView::Fixed);
-        m_productionInstructionHistoryTable->setColumnWidth(0, 50);
-        historyHeader->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+        m_productionInstructionHistoryTable->setColumnWidth(0, 70);
+        historyHeader->setSectionResizeMode(1, QHeaderView::Fixed);
+        m_productionInstructionHistoryTable->setColumnWidth(1, 70);
         historyHeader->setSectionResizeMode(2, QHeaderView::Fixed);
-        m_productionInstructionHistoryTable->setColumnWidth(2, 80);
+        m_productionInstructionHistoryTable->setColumnWidth(2, 190);
         historyHeader->setSectionResizeMode(3, QHeaderView::Fixed);
-        m_productionInstructionHistoryTable->setColumnWidth(3, 50);
+        m_productionInstructionHistoryTable->setColumnWidth(3, 110);
         historyHeader->setSectionResizeMode(4, QHeaderView::Stretch);
-        historyHeader->setSectionResizeMode(5, QHeaderView::Stretch);
-        historyHeader->setSectionResizeMode(6, QHeaderView::Stretch);
-    } else {
-        m_productionInstructionHistoryTable->resizeColumnsToContents();
-        historyHeader->setSectionResizeMode(0, QHeaderView::Fixed);
-        m_productionInstructionHistoryTable->setColumnWidth(0, 50);
-        historyHeader->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-        if (m_productionInstructionHistoryTable->columnCount() > 2) {
-            historyHeader->setSectionResizeMode(2, QHeaderView::Stretch);
+        m_productionInstructionHistoryTable->setColumnWidth(4, 100);
+        for (int col = 5; col <= 7; ++col) {
+            historyHeader->setSectionResizeMode(col, QHeaderView::Fixed);
+            m_productionInstructionHistoryTable->setColumnWidth(col, 240);
         }
+    } else {
+        historyHeader->setSectionResizeMode(0, QHeaderView::Fixed);
+        m_productionInstructionHistoryTable->setColumnWidth(0, 70);
+        historyHeader->setSectionResizeMode(1, QHeaderView::Fixed);
+        m_productionInstructionHistoryTable->setColumnWidth(1, 190);
+        historyHeader->setSectionResizeMode(2, QHeaderView::Fixed);
+        m_productionInstructionHistoryTable->setColumnWidth(2, 900);
     }
 }
 
@@ -20587,4 +20618,3 @@ void tcpClient::updateAssemblyIndicatorActualRow(const QString& vehicleName)
         saveAssemblyIndicatorHistory();
     }
 }
-
