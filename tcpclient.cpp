@@ -883,20 +883,15 @@ void tcpClient::setupUI()
     // 将各车型搬运数据按钮插入到可视化记录按钮之后（索引4，因为插入了当前班次表格）
     ui->horizontalLayout_4->insertWidget(4, pushButtonProjectGroupPage);
     
-    // 创建总成指示表页面和按钮
+    // 隐藏兼容按钮用于旧页面切换代码，主界面不再提供总成指示表入口。
     pushButtonAssemblyIndicatorPage = new QPushButton(this);
-    pushButtonAssemblyIndicatorPage->setText("总成指示表");
-    pushButtonAssemblyIndicatorPage->setCheckable(true);
-    pushButtonAssemblyIndicatorPage->setObjectName("pushButtonAssemblyIndicatorPage");
-    
-    // 将总成指示表按钮插入到工程组记录按钮之后（索引5）
-    ui->horizontalLayout_4->insertWidget(5, pushButtonAssemblyIndicatorPage);
+    pushButtonAssemblyIndicatorPage->hide();
 
     pushButtonProductionInstructionComparePage = new QPushButton(this);
     pushButtonProductionInstructionComparePage->setText(QStringLiteral("生产指示对比"));
     pushButtonProductionInstructionComparePage->setCheckable(true);
     pushButtonProductionInstructionComparePage->setObjectName(QStringLiteral("pushButtonProductionInstructionComparePage"));
-    ui->horizontalLayout_4->insertWidget(6, pushButtonProductionInstructionComparePage);
+    ui->horizontalLayout_4->insertWidget(5, pushButtonProductionInstructionComparePage);
     
     // 创建便次统计信息页面（仅保留统计表格，占满整个界面）
     visualizationPage = new QWidget();
@@ -1523,11 +1518,19 @@ void tcpClient::setupUI()
     // 设置总成指示表区域可以扩展，占据更多空间
     assemblyIndicatorLayout->addWidget(assemblyIndicatorBox, 1);
     
-    // 将总成指示表页面插入到stackedWidget中（Index 5位置，在工程组记录之后）
-    ui->stackedWidget->insertWidget(5, assemblyIndicatorPage);
+    // 总成指示表已停用，不再加入主界面，并释放旧页面控件。
+    delete assemblyIndicatorPage;
+    assemblyIndicatorPage = nullptr;
+    assemblyIndicatorTable = nullptr;
+    pushButtonOvertimeTime = nullptr;
+    pushButtonSaveAssemblyIndicator = nullptr;
+    pushButtonCurrentTable = nullptr;
+    pushButtonHistoryTable = nullptr;
+    pushButtonSelectHistoryDateShift = nullptr;
+    pushButtonExportHistoryTable = nullptr;
 
     setupProductionInstructionComparePage();
-    ui->stackedWidget->insertWidget(6, productionInstructionComparePage);
+    ui->stackedWidget->insertWidget(5, productionInstructionComparePage);
 
     // 连接界面切换按钮信号槽
     connect(ui->pushButtonConnectionPage, &QPushButton::clicked, this, &tcpClient::onConnectionPageClicked);
@@ -1535,38 +1538,8 @@ void tcpClient::setupUI()
     connect(ui->pushButtonTablePage, &QPushButton::clicked, this, &tcpClient::onTablePageClicked);
     connect(pushButtonVisualizationPage, &QPushButton::clicked, this, &tcpClient::onVisualizationPageClicked);
     connect(pushButtonProjectGroupPage, &QPushButton::clicked, this, &tcpClient::onProjectGroupPageClicked);
-    connect(pushButtonAssemblyIndicatorPage, &QPushButton::clicked, this, &tcpClient::onAssemblyIndicatorPageClicked);
     connect(pushButtonProductionInstructionComparePage, &QPushButton::clicked, this, &tcpClient::onProductionInstructionComparePageClicked);
     connect(ui->pushButtonVehicleBindingPage, &QPushButton::clicked, this, &tcpClient::onVehicleBindingPageClicked);
-    connect(pushButtonOvertimeTime, &QPushButton::clicked, this, &tcpClient::onOvertimeTimeButtonClicked);
-    if (pushButtonSaveAssemblyIndicator) {
-        connect(pushButtonSaveAssemblyIndicator, &QPushButton::clicked, this, [this]() {
-            // 保存参量设置（收容数、产量、节拍）到配置表
-            saveAssemblyIndicatorToDb(false); // 先不显示弹窗
-            // 保存时间列数据和加班时间到当前班次表和历史表
-            saveAssemblyIndicatorCurrentShift();
-            saveAssemblyIndicatorHistory();
-            // 显示保存成功提示
-            QMessageBox::information(this, "提示", "数据已保存成功（包括加班时间和时间列数据）");
-        });
-    }
-    if (pushButtonCurrentTable) {
-        connect(pushButtonCurrentTable, &QPushButton::clicked, this, &tcpClient::onCurrentTableButtonClicked);
-    }
-    if (pushButtonHistoryTable) {
-        connect(pushButtonHistoryTable, &QPushButton::clicked, this, &tcpClient::onHistoryTableButtonClicked);
-    }
-    if (pushButtonSelectHistoryDateShift) {
-        connect(pushButtonSelectHistoryDateShift, &QPushButton::clicked, this, &tcpClient::onSelectHistoryDateShiftClicked);
-    }
-    if (pushButtonExportHistoryTable) {
-        connect(pushButtonExportHistoryTable, &QPushButton::clicked, this, &tcpClient::onExportHistoryTableClicked);
-    }
-
-    // 连接总装指示表数据变化信号槽
-    if (assemblyIndicatorTable) {
-        connect(assemblyIndicatorTable, &QTableWidget::itemChanged, this, &tcpClient::onAssemblyIndicatorItemChanged);
-    }
 
     // 连接按钮信号槽
     connect(ui->pushButtonConnect, &QPushButton::clicked, this, &tcpClient::onConnectClicked);
@@ -6173,39 +6146,11 @@ void tcpClient::onProjectGroupPageClicked()
 }
 
 /**
- * @brief 切换到总成指示表界面
- */
-void tcpClient::onAssemblyIndicatorPageClicked()
-{
-    ui->stackedWidget->setCurrentIndex(5);  // 总成指示表在索引5
-    ui->pushButtonConnectionPage->setChecked(false);
-    pushButtonCurrentShiftTablePage->setChecked(false);
-    ui->pushButtonTablePage->setChecked(false);
-    pushButtonVisualizationPage->setChecked(false);
-    pushButtonProjectGroupPage->setChecked(false);
-    pushButtonAssemblyIndicatorPage->setChecked(true);
-    pushButtonProductionInstructionComparePage->setChecked(false);
-    ui->pushButtonVehicleBindingPage->setChecked(false);
-    
-    // P3：首次进入时按需加载；已加载且为当前表模式则刷新当前班次
-    if (!m_isHistoryTableMode && assemblyIndicatorTable) {
-        if (!m_assemblyIndicatorLoaded) {
-            ensureAssemblyIndicatorLoaded();
-        } else {
-            QDate currentDate = QDate::currentDate();
-            QString currentShift = getCurrentShift();
-            loadAssemblyIndicatorFromDb(currentDate, currentShift);
-        }
-        syncStatisticsFromAssemblyIndicator();
-    }
-}
-
-/**
  * @brief 切换到生产指示对比界面
  */
 void tcpClient::onProductionInstructionComparePageClicked()
 {
-    ui->stackedWidget->setCurrentIndex(6);
+    ui->stackedWidget->setCurrentIndex(5);
     ui->pushButtonConnectionPage->setChecked(false);
     pushButtonCurrentShiftTablePage->setChecked(false);
     ui->pushButtonTablePage->setChecked(false);
@@ -6241,7 +6186,7 @@ void tcpClient::onVehicleBindingPageClicked()
         }
     }
     
-    ui->stackedWidget->setCurrentIndex(7);  // 车型绑定在 Index 7（Index 6=生产指示对比）
+    ui->stackedWidget->setCurrentIndex(6);  // 车型绑定在 Index 6（Index 5=生产指示对比）
     ui->pushButtonConnectionPage->setChecked(false);
     pushButtonCurrentShiftTablePage->setChecked(false);
     ui->pushButtonTablePage->setChecked(false);
@@ -7469,13 +7414,12 @@ void tcpClient::processHexData(const QByteArray &data, bool ackAlreadySent)
                     ui->tableWidget->setItem(0, 5, item5);
                 }
                 
-                // 如果是实托盘搬出：更新可视化 / 总成指示表实际行；便次统计对本条PLC指令只计1次
+                // 如果是实托盘搬出：更新可视化；便次统计对本条PLC指令只计1次
                 // 根据字节位置确定放置位置：第5个字节->位置0，第6个字节->位置1，第7个字节->位置2
                 if (tray.isRealTray && tray.statusStr == "实托盘搬出" && !vehicleName.isEmpty()) {
                     // tray.slotNo是1-3，对应第5-7个字节，转换为位置索引0-2
                     int slotIndex = tray.slotNo - 1;
                     updateVisualization(vehicleName, true, slotIndex);
-                    updateAssemblyIndicatorActualRow(vehicleName);
                     hadRealTrayOutInThisInstruction = true;
                 }
                 // 如果是空托盘搬入，处理空托盘搬入逻辑
@@ -7838,8 +7782,6 @@ void tcpClient::onAddVehicleClicked()
     // 同步插入数据库
     insertModelBinding(vehicleCode, vehicleName, count);
 
-    // 更新总成指示表
-    loadVehicleModelsToAssemblyIndicator();
 
     // 清空输入框
     ui->lineEditVehicleCode->clear();
@@ -7879,8 +7821,6 @@ void tcpClient::onDeleteVehicleClicked()
         deleteModelBinding(vehicleName);
     }
 
-    // 更新总成指示表
-    loadVehicleModelsToAssemblyIndicator();
 
     // 重新编号
     for (int row = 0; row < ui->tableWidgetVehicleBinding->rowCount(); ++row) {
@@ -7905,8 +7845,6 @@ void tcpClient::onClearVehicleTableClicked()
     // 同步清空数据库
     clearModelBindings();
     
-    // 更新总成指示表
-    loadVehicleModelsToAssemblyIndicator();
 }
 
 /**
@@ -8019,10 +7957,6 @@ void tcpClient::onVehicleBindingItemChanged(QTableWidgetItem *item)
 
     appendToLog(QString("已更新车型绑定信息: 行%1, 列%2, 新值: %3").arg(row + 1).arg(col + 1).arg(newValue));
     
-    // 更新总成指示表（当车型名称或数量变化时）
-    if (col == 3 || col == 4) { // 车型名称列或数量列
-        loadVehicleModelsToAssemblyIndicator();
-    }
 }
 
 void tcpClient::initDatabase() {
@@ -13141,16 +13075,6 @@ bool tcpClient::processSingleJsonObject(const QString &jsonString, bool saveToTa
     
     QString instructionType = obj.value("instructionType").toString();
     
-    // 处理 ED 下发的总装引取全量（按车型×时间段列重算计数）
-    if (instructionType == "总装引取全量") {
-        return processAssemblyPickupFullSyncJson(obj, saveToTable);
-    }
-    
-    // 处理"总装指令"
-    if (instructionType == "总装指令") {
-        return processAssemblyInstructionJson(obj, saveToTable);
-    }
-    
     // 只处理"AGT滑槽指令"
     if (instructionType != "AGT滑槽指令") {
         appendToLog(QString("忽略非AGT滑槽指令: %1").arg(instructionType), false);
@@ -15881,9 +15805,6 @@ void tcpClient::checkShiftChange()
         loadCurrentShiftRecordsFromDb();
         appendToLog(QString("班次切换：已重新加载当前班次表格（%1数据）").arg(currentShift), false);
         
-        // 清空总成指示表当前班次的数据（数据库）
-        clearAssemblyIndicatorCurrentShift(currentDate, currentShift);
-        
         // 如果当前正在显示总成指示表页面且是当前表格模式，清空UI并重新加载
         if (ui->stackedWidget->currentIndex() == 5 && !m_isHistoryTableMode && assemblyIndicatorTable) {
             // 清空UI表格的时间列数据（列6开始）
@@ -15998,8 +15919,6 @@ void tcpClient::checkShiftChange()
             // 凌晨时段，夜班数据属于昨天
             shiftDate = currentDate.addDays(-1);
         }
-        clearAssemblyIndicatorCurrentShift(shiftDate, currentShift);
-        
         // 如果当前正在显示总成指示表页面且是当前表格模式，清空UI并重新加载
         if (ui->stackedWidget->currentIndex() == 5 && !m_isHistoryTableMode && assemblyIndicatorTable) {
             // 清空UI表格的时间列数据（列6开始）

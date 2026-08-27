@@ -114,7 +114,6 @@ private slots:
     void onTablePageClicked();      ///< 切换到表格界面
     void onVisualizationPageClicked(); ///< 切换到可视化记录界面
     void onProjectGroupPageClicked(); ///< 切换到各车型搬运数据界面
-    void onAssemblyIndicatorPageClicked(); ///< 切换到总成指示表界面
     void onProductionInstructionComparePageClicked(); ///< 切换到生产指示对比界面
     void onProductionInstructionHistoryRecordClicked(); ///< 打开生产指示历史记录界面
     void onProductionInstructionRealtimeRecordClicked(); ///< 打开生产指示实时记录界面
