@@ -11037,7 +11037,7 @@ void tcpClient::updateTotalCountDisplay()
  * @brief 根据总成指示表时间列返回统计表某行对应的时间范围
  * 第一节=前2时间段+休息，第二节=休息列前2时间段，吃饭=休息列，第三节=休息列后2段+休息，第四节=后2段，加班=所有加班列
  */
-QString tcpClient::getStatisticsRowTimeRange(int rowIndex) const
+QString tcpClient::getStatisticsRowTimeRange(int rowIndex)
 {
     if (rowIndex < 0 || rowIndex > 5) return QString();
     const auto range = actualTimeRange(rowIndex, getCurrentShift());

@@ -622,7 +622,7 @@ private:
     QLabel* totalCountLabel;
     QPushButton* shiftDisplayButton; ///< 班次显示按钮
     void updateStatisticsTableDisplay(); ///< 刷新统计表格所有单元格
-    QString getStatisticsRowTimeRange(int rowIndex) const; ///< 根据总成指示表时间列返回统计表某行对应的时间范围（第一节/第二节/吃饭/第三节/第四节/加班）
+    QString getStatisticsRowTimeRange(int rowIndex); ///< 根据独立班次时间配置返回统计表某行对应的时间范围
     int getStatisticsRowPlanMinutes(int rowIndex) const; ///< 统计表某行对应的计划用时（分钟）
     int getPlanSumForSecondLevelValue(int secondLevelValue) const; ///< 总成指示表时间列（二级表头值120/230/350/460）所有计划行的和
     int getActualSumForSecondLevelValue(int secondLevelValue) const; ///< 总成指示表时间列所有实际行的和（用于启动时从表格恢复统计）
