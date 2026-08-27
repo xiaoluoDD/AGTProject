@@ -185,7 +185,7 @@ private slots:
     void onSocketError(QAbstractSocket::SocketError error); ///< Socket错误处理
     void onSocketReadyRead();     ///< Socket数据可读处理
     void onApplyPlcPacket(const QByteArray &data, bool ackAlreadySent); ///< 串行调度：主线程执行一条 PLC 业务
-    void onApplyJsonObjects(const QStringList &jsonObjects, bool saveToTable, bool fromEdSoftware); ///< 串行调度：主线程处理已拆好的 JSON
+    void onApplyJsonObjects(const QStringList &jsonObjects, bool saveToTable); ///< 串行调度：主线程处理已拆好的 JSON
     void onDbWriteFailed(const QString &error); ///< DbWorker 写库失败回主线程打日志
     void onDbWorkerOpened(bool ok, const QString &error); ///< DbWorker 连接打开结果
     void onDbRecordInserted(); ///< DbWorker 插入成功后防抖刷新各车型搬运统计
@@ -200,7 +200,6 @@ private slots:
     void onServerAutoReconnect();       ///< 服务端自动重连处理
     void onServerHeartbeat();           ///< 服务端心跳发送处理（发送ping）
     void onServerHeartbeatPongTimeout(); ///< 服务端心跳应答超时处理（重发3次无应答则弹窗提示）
-    void onEdSoftwareAutoReconnect();   ///< ED软件自动重连处理
     void startAutoConnect();            ///< 启动时自动连接（加载数据库/连接配置后调用）
 
     // 密码管理槽函数
@@ -219,17 +218,8 @@ private slots:
     void onSaveServerConnectionConfigClicked(); ///< 保存服务端连接配置按钮点击处理
     void onServerConnectClicked(); ///< 服务端连接按钮点击处理
     void onServerDisconnectClicked(); ///< 服务端断开按钮点击处理
-    void onEdSoftwareConnectClicked(); ///< ED软件连接按钮点击处理
-    void onEdSoftwareDisconnectClicked(); ///< ED软件断开按钮点击处理
-    void onSaveEdSoftwareConnectionConfigClicked(); ///< 保存ED软件连接配置按钮点击处理
     void onExceptionPopupSwitchToggled(bool checked); ///< 异常弹窗提示开关切换处理
     void onProductionInstructionDoubleClickEditToggled(bool checked); ///< 生产指示双击修改车型开关切换处理
-    void onEdSoftwareSocketConnected(); ///< ED软件Socket连接成功处理
-    void onEdSoftwareSocketDisconnected(); ///< ED软件Socket断开连接处理
-    void onEdSoftwareSocketError(QAbstractSocket::SocketError error); ///< ED软件Socket错误处理
-    void onEdSoftwareSocketReadyRead(); ///< ED软件Socket数据可读处理
-    void onEdSoftwareConnectionTimeout(); ///< ED软件连接超时处理
-    void updateEdSoftwareConnectionStatus(bool connected); ///< 更新ED软件连接状态显示
 
     // 统计信息双击编辑槽函数
     void onPlannedCountLabelDoubleClicked();   ///< 第一节便次标签双击处理
@@ -415,8 +405,8 @@ private:
     void loadShiftConfig(); ///< 从数据库加载班次设置
     void updateServerConnectionStatus(bool connected); ///< 更新服务端连接状态显示
     int findCompleteJsonObject(const QByteArray &buffer); ///< 查找缓冲区中第一个完整的JSON对象
-    void processServerJsonData(const QByteArray &data, bool saveToTable = true, bool fromEdSoftware = false); ///< 处理服务端/ED JSON数据
-    bool processSingleJsonObject(const QString &jsonString, bool saveToTable = true, bool fromEdSoftware = false); ///< 处理单个JSON对象
+    void processServerJsonData(const QByteArray &data, bool saveToTable = true); ///< 处理服务端 JSON数据
+    bool processSingleJsonObject(const QString &jsonString, bool saveToTable = true); ///< 处理单个JSON对象
     bool processProductionDataJson(const QJsonObject &obj, bool saveToTable = true); ///< 处理生产数据上报JSON
     bool processVehiclePartsJson(const QJsonObject &obj); ///< 服务端整包同步车型绑定（vehicle_parts）
     bool processAssemblyPlanJson(const QJsonObject &obj); ///< 服务端 assembly_plan：更新当前托数
@@ -469,10 +459,8 @@ private:
     QTcpSocket *m_socket;         ///< PLC TCP Socket对象
     QTcpSocket *m_serverSocket;  ///< 服务端 TCP Socket对象
     QByteArray m_serverDataBuffer; ///< 服务端数据缓冲区（用于处理TCP分包）
-    QTcpSocket *m_edSoftwareSocket; ///< ED软件 TCP Socket对象
     QTimer *m_connectionTimer;    ///< PLC连接超时定时器
     QTimer *m_serverConnectionTimer; ///< 服务端连接超时定时器
-    QTimer *m_edSoftwareConnectionTimer; ///< ED软件连接超时定时器
     QTimer *m_shiftCheckTimer;   ///< 班次检查定时器（每分钟检查一次）
     QTimer *m_visualizationDataTimer; ///< 可视化数据发送定时器（周期性发送便次统计，并链式触发工程组上报）
     QTimer *m_projectGroupDataTimer; ///< 工程组数据发送定时器（单次触发）
@@ -490,23 +478,19 @@ private:
     QTimer *m_serverHeartbeatTimer;     ///< 服务端心跳定时器（每30秒发送ping）
     QTimer *m_serverHeartbeatPongTimer; ///< 服务端心跳应答超时定时器（重发3次无应答则弹窗）
     int m_serverHeartbeatRetryCount;    ///< 服务端心跳重发次数（收到pong时清零）
-    QTimer *m_edSoftwareAutoReconnectTimer; ///< ED软件自动重连定时器（每3秒检测一次）
     QTimer *m_currentShiftTableDailyClearTimer; ///< 当前班次表格每日清空定时器（每分钟检查一次，凌晨6点清空）
     QTimer *m_projectGroupShiftAutoResetTimer; ///< 工程组记录界面班次自动恢复定时器（1分钟后恢复）
     bool m_isConnected;           ///< PLC连接状态标志
     bool m_isServerConnected;     ///< 服务端连接状态标志
-    bool m_isEdSoftwareConnected; ///< ED软件连接状态标志
     bool m_isAutoReconnecting;   ///< 是否正在自动重连标志（PLC）
     bool m_plcManualDisconnect;  ///< PLC是否为用户手动断开（手动断开后不自动重连）
     bool m_serverManualDisconnect; ///< 服务端是否为用户手动断开（手动断开后不自动重连）
-    bool m_edSoftwareManualDisconnect; ///< ED软件是否为用户手动断开（手动断开后不自动重连）
     int m_fullTrayCount;          ///< 满托盘时数量
     QDateTime m_lastStatus1Time;  ///< 旧版本兼容，已废弃
     QDateTime m_lastStatus2Time; ///< 旧版本兼容，已废弃
     QMap<QString, QDateTime> m_lastTrayTime; ///< 每个托盘的最后处理时间（key格式: "real_1" 或 "empty_1"）
     QLabel* labelConnectionStatus; ///< PLC连接状态标签（右下角）
     QLabel* m_labelServerStatus; ///< 服务端连接状态标签（右下角）
-    QLabel* m_labelEdSoftwareStatus; ///< ED软件连接状态标签（右下角）
     QPushButton* pushButtonCurrentShiftTablePage; ///< 当前班次表格页面按钮
     QWidget* currentShiftTablePage; ///< 当前班次表格页面
     QTableWidget* currentShiftTableWidget; ///< 当前班次表格（已废弃，保留用于兼容）
@@ -576,13 +560,6 @@ private:
     QPushButton* pushButtonServerConnect; ///< 服务端连接按钮
     QPushButton* pushButtonServerDisconnect; ///< 服务端断开按钮
     QLabel* labelServerConnectionStatus; ///< 服务端连接状态标签
-    QGroupBox* groupBoxEdSoftwareConnection; ///< ED软件连接设置GroupBox
-    QLineEdit* lineEditEdSoftwareIP; ///< ED软件IP输入框
-    QLineEdit* lineEditEdSoftwarePort; ///< ED软件端口输入框
-    QPushButton* pushButtonSaveEdSoftwareConfig; ///< 保存ED软件连接配置按钮
-    QPushButton* pushButtonEdSoftwareConnect; ///< ED软件连接按钮
-    QPushButton* pushButtonEdSoftwareDisconnect; ///< ED软件断开按钮
-    QLabel* labelEdSoftwareConnectionStatus; ///< ED软件连接状态标签
     QGroupBox* groupBoxShiftConfig; ///< 班次设置GroupBox
     QTimeEdit* timeEditDayShiftStart; ///< 白班开始时间输入框
     QTimeEdit* timeEditDayShiftEnd; ///< 白班结束时间输入框

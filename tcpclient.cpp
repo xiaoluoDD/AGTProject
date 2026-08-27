@@ -445,10 +445,8 @@ tcpClient::tcpClient(QWidget *parent)
     , ui(new Ui::tcpClient)
     , m_socket(new QTcpSocket(this))
     , m_serverSocket(new QTcpSocket(this))
-    , m_edSoftwareSocket(new QTcpSocket(this))
     , m_connectionTimer(new QTimer(this))
     , m_serverConnectionTimer(new QTimer(this))
-    , m_edSoftwareConnectionTimer(new QTimer(this))
     , m_shiftCheckTimer(new QTimer(this))
     , m_dayShiftStart(7, 15, 0)      // 默认白班开始时间
     , m_dayShiftEnd(17, 30, 0)       // 默认白班结束时间
@@ -464,17 +462,14 @@ tcpClient::tcpClient(QWidget *parent)
     , m_serverHeartbeatTimer(new QTimer(this))
     , m_serverHeartbeatPongTimer(new QTimer(this))
     , m_serverHeartbeatRetryCount(0)
-    , m_edSoftwareAutoReconnectTimer(new QTimer(this))
     , m_currentShiftTableDailyClearTimer(new QTimer(this))
     , m_projectGroupShiftAutoResetTimer(new QTimer(this))
     , m_projectGroupStatsRefreshTimer(new QTimer(this))
     , m_isConnected(false)
     , m_isServerConnected(false)
-    , m_isEdSoftwareConnected(false)
     , m_isAutoReconnecting(false)
     , m_plcManualDisconnect(false)
     , m_serverManualDisconnect(false)
-    , m_edSoftwareManualDisconnect(false)
     , m_fullTrayCount(0)
     , m_password("")
     , m_isPasswordSet(false)
@@ -628,7 +623,7 @@ tcpClient::tcpClient(QWidget *parent)
         loadConnectionConfig();
         qDebug() << "loadConnectionConfig completed";
         
-        // 加载数据库/连接配置后延迟自动连接三个服务器（PLC、服务端、ED软件）
+        // 加载数据库/连接配置后延迟自动连接 PLC 和服务端
         QTimer::singleShot(500, this, &tcpClient::startAutoConnect);
         
         // 加载班次设置（延迟加载，确保UI已准备好）
@@ -663,11 +658,6 @@ tcpClient::tcpClient(QWidget *parent)
         m_serverAutoReconnectTimer->setSingleShot(false);
         m_serverAutoReconnectTimer->setInterval(3000);
         
-        // 连接ED软件自动重连定时器
-        connect(m_edSoftwareAutoReconnectTimer, &QTimer::timeout, this, &tcpClient::onEdSoftwareAutoReconnect);
-        m_edSoftwareAutoReconnectTimer->setSingleShot(false);
-        m_edSoftwareAutoReconnectTimer->setInterval(3000);
-        
         // 连接服务端Socket信号槽
         connect(m_serverSocket, &QTcpSocket::connected, this, &tcpClient::onServerSocketConnected);
         connect(m_serverSocket, &QTcpSocket::disconnected, this, &tcpClient::onServerSocketDisconnected);
@@ -689,20 +679,6 @@ tcpClient::tcpClient(QWidget *parent)
         connect(m_serverHeartbeatPongTimer, &QTimer::timeout, this, &tcpClient::onServerHeartbeatPongTimeout);
         m_serverHeartbeatPongTimer->setSingleShot(true);
         m_serverHeartbeatPongTimer->setInterval(15000); // 15秒内未收到pong则重发
-        
-        // 连接ED软件Socket信号槽
-        connect(m_edSoftwareSocket, &QTcpSocket::connected, this, &tcpClient::onEdSoftwareSocketConnected);
-        connect(m_edSoftwareSocket, &QTcpSocket::disconnected, this, &tcpClient::onEdSoftwareSocketDisconnected);
-        connect(m_edSoftwareSocket, QOverload<QAbstractSocket::SocketError>::of(&QTcpSocket::errorOccurred),
-                this, &tcpClient::onEdSoftwareSocketError);
-        connect(m_edSoftwareSocket, &QTcpSocket::readyRead, this, &tcpClient::onEdSoftwareSocketReadyRead);
-
-        // 连接ED软件超时定时器
-        connect(m_edSoftwareConnectionTimer, &QTimer::timeout, this, &tcpClient::onEdSoftwareConnectionTimeout);
-
-        // 设置ED软件连接超时时间（5秒）
-        m_edSoftwareConnectionTimer->setSingleShot(true);
-        m_edSoftwareConnectionTimer->setInterval(5000);
         
         // 初始化班次检查定时器（每分钟检查一次）
         connect(m_shiftCheckTimer, &QTimer::timeout, this, &tcpClient::checkShiftChange);
@@ -818,10 +794,6 @@ tcpClient::~tcpClient()
     if (m_serverSocket && m_serverSocket->state() == QAbstractSocket::ConnectedState) {
         m_serverSocket->disconnectFromHost();
     }
-    if (m_edSoftwareSocket && m_edSoftwareSocket->state() == QAbstractSocket::ConnectedState) {
-        m_edSoftwareSocket->disconnectFromHost();
-    }
-
     // 清理日志系统资源
     if (m_logStream) {
         delete m_logStream;
@@ -1616,68 +1588,6 @@ void tcpClient::setupUI()
     connect(pushButtonServerConnect, &QPushButton::clicked, this, &tcpClient::onServerConnectClicked);
     connect(pushButtonServerDisconnect, &QPushButton::clicked, this, &tcpClient::onServerDisconnectClicked);
     
-    // 创建ED软件连接设置区域
-    groupBoxEdSoftwareConnection = new QGroupBox(ui->connectionPage);
-    groupBoxEdSoftwareConnection->setTitle("ED软件连接设置");
-    groupBoxEdSoftwareConnection->setObjectName("groupBoxEdSoftwareConnection");
-    
-    QHBoxLayout* edSoftwareConnectionLayout = new QHBoxLayout(groupBoxEdSoftwareConnection);
-    edSoftwareConnectionLayout->setObjectName("edSoftwareConnectionLayout");
-    
-    QLabel* labelEdSoftwareIP = new QLabel(groupBoxEdSoftwareConnection);
-    labelEdSoftwareIP->setText("服务器IP:");
-    edSoftwareConnectionLayout->addWidget(labelEdSoftwareIP);
-    
-    lineEditEdSoftwareIP = new QLineEdit(groupBoxEdSoftwareConnection);
-    lineEditEdSoftwareIP->setMinimumSize(120, 0);
-    lineEditEdSoftwareIP->setPlaceholderText("ED软件IP地址");
-    edSoftwareConnectionLayout->addWidget(lineEditEdSoftwareIP);
-    
-    QLabel* labelEdSoftwarePort = new QLabel(groupBoxEdSoftwareConnection);
-    labelEdSoftwarePort->setText("端口:");
-    edSoftwareConnectionLayout->addWidget(labelEdSoftwarePort);
-    
-    lineEditEdSoftwarePort = new QLineEdit(groupBoxEdSoftwareConnection);
-    lineEditEdSoftwarePort->setMinimumSize(80, 0);
-    lineEditEdSoftwarePort->setPlaceholderText("端口号");
-    edSoftwareConnectionLayout->addWidget(lineEditEdSoftwarePort);
-    
-    pushButtonEdSoftwareConnect = new QPushButton(groupBoxEdSoftwareConnection);
-    pushButtonEdSoftwareConnect->setText("连接");
-    pushButtonEdSoftwareConnect->setObjectName("pushButtonEdSoftwareConnect");
-    edSoftwareConnectionLayout->addWidget(pushButtonEdSoftwareConnect);
-    
-    pushButtonEdSoftwareDisconnect = new QPushButton(groupBoxEdSoftwareConnection);
-    pushButtonEdSoftwareDisconnect->setText("断开");
-    pushButtonEdSoftwareDisconnect->setObjectName("pushButtonEdSoftwareDisconnect");
-    pushButtonEdSoftwareDisconnect->setEnabled(false);
-    edSoftwareConnectionLayout->addWidget(pushButtonEdSoftwareDisconnect);
-    
-    pushButtonSaveEdSoftwareConfig = new QPushButton(groupBoxEdSoftwareConnection);
-    pushButtonSaveEdSoftwareConfig->setText("保存配置");
-    pushButtonSaveEdSoftwareConfig->setObjectName("pushButtonSaveEdSoftwareConfig");
-    edSoftwareConnectionLayout->addWidget(pushButtonSaveEdSoftwareConfig);
-    
-    // 创建ED软件连接状态标签
-    labelEdSoftwareConnectionStatus = new QLabel(groupBoxEdSoftwareConnection);
-    labelEdSoftwareConnectionStatus->setText("未连接");
-    labelEdSoftwareConnectionStatus->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    edSoftwareConnectionLayout->addWidget(labelEdSoftwareConnectionStatus);
-    
-    QSpacerItem* edSoftwareSpacer = new QSpacerItem(40, 20, QSizePolicy::Policy::Expanding, QSizePolicy::Policy::Minimum);
-    edSoftwareConnectionLayout->addItem(edSoftwareSpacer);
-    
-    // 将ED软件连接设置插入到服务端连接设置之后
-    ui->verticalLayout_2->insertWidget(2, groupBoxEdSoftwareConnection);
-    
-    // 再次加载连接配置，使服务端和ED的IP/端口从数据库应用到刚创建的控件
-    loadConnectionConfig();
-    
-    // 连接ED软件连接配置按钮信号槽
-    connect(pushButtonSaveEdSoftwareConfig, &QPushButton::clicked, this, &tcpClient::onSaveEdSoftwareConnectionConfigClicked);
-    connect(pushButtonEdSoftwareConnect, &QPushButton::clicked, this, &tcpClient::onEdSoftwareConnectClicked);
-    connect(pushButtonEdSoftwareDisconnect, &QPushButton::clicked, this, &tcpClient::onEdSoftwareDisconnectClicked);
-    
     // 创建班次设置区域
     groupBoxShiftConfig = new QGroupBox(ui->connectionPage);
     groupBoxShiftConfig->setTitle("班次设置");
@@ -1837,13 +1747,6 @@ void tcpClient::setupUI()
     statusLayout->addWidget(labelServerStatus);
     m_labelServerStatus = labelServerStatus; // 保存引用
     
-    // ED软件连接状态标签
-    QLabel* labelEdSoftwareStatus = new QLabel(this);
-    labelEdSoftwareStatus->setText("ED软件: 未连接");
-    labelEdSoftwareStatus->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    labelEdSoftwareStatus->setStyleSheet("QLabel { color: red; font-weight: bold; }");
-    statusLayout->addWidget(labelEdSoftwareStatus);
-    m_labelEdSoftwareStatus = labelEdSoftwareStatus; // 保存引用
     // 浣跨敤Qt榛樿鏍峰紡`r`n    labelConnectionStatus->setStyleSheet("");
     // 将状态布局添加到主布局底部
     ui->verticalLayout->addLayout(statusLayout);
@@ -6610,11 +6513,11 @@ void tcpClient::onApplyPlcPacket(const QByteArray &data, bool ackAlreadySent)
 /**
  * @brief 串行调度回调：工作线程已完成 JSON 清洗/拆包，主线程跑原有业务
  */
-void tcpClient::onApplyJsonObjects(const QStringList &jsonObjects, bool saveToTable, bool fromEdSoftware)
+void tcpClient::onApplyJsonObjects(const QStringList &jsonObjects, bool saveToTable)
 {
     int successCount = 0;
     for (int i = 0; i < jsonObjects.size(); ++i) {
-        if (processSingleJsonObject(jsonObjects[i], saveToTable, fromEdSoftware)) {
+        if (processSingleJsonObject(jsonObjects[i], saveToTable)) {
             ++successCount;
         }
     }
@@ -6756,20 +6659,6 @@ void tcpClient::startAutoConnect()
         }
     }
     
-    // 3. 自动连接 ED 软件
-    if (!m_isEdSoftwareConnected && m_edSoftwareSocket->state() != QAbstractSocket::ConnectingState && lineEditEdSoftwareIP && lineEditEdSoftwarePort) {
-        QString edIP = lineEditEdSoftwareIP->text().trimmed();
-        QString portStr = lineEditEdSoftwarePort->text().trimmed();
-        bool ok = false;
-        int port = portStr.toInt(&ok);
-        if (!edIP.isEmpty() && ok && port > 0 && port <= 65535) {
-            m_edSoftwareManualDisconnect = false;
-            m_edSoftwareSocket->connectToHost(edIP, port);
-            m_edSoftwareConnectionTimer->start();
-            pushButtonEdSoftwareConnect->setEnabled(false);
-            qDebug() << "自动连接ED软件:" << edIP << ":" << port;
-        }
-    }
 }
 
 /**
@@ -12464,14 +12353,6 @@ void tcpClient::loadConnectionConfig()
             if (port > 0 && lineEditServerPort) {
                 lineEditServerPort->setText(QString::number(port));
             }
-        } else if (configType == "ed_software") {
-            // 加载ED软件连接配置
-            if (!ip.isEmpty() && lineEditEdSoftwareIP) {
-                lineEditEdSoftwareIP->setText(ip);
-            }
-            if (port > 0 && lineEditEdSoftwarePort) {
-                lineEditEdSoftwarePort->setText(QString::number(port));
-            }
         } else if (configType == "exception_popup") {
             m_enableExceptionPopup = (port != 0);
             if (checkBoxExceptionPopup) {
@@ -12810,8 +12691,7 @@ void tcpClient::onServerSocketReadyRead()
             if (m_dataProcessWorker) {
                 QMetaObject::invokeMethod(m_dataProcessWorker, "submitJsonPacket", Qt::QueuedConnection,
                                           Q_ARG(QByteArray, completeJson),
-                                          Q_ARG(bool, true),
-                                          Q_ARG(bool, false));
+                                          Q_ARG(bool, true));
             } else {
                 processServerJsonData(completeJson);
             }
@@ -12883,9 +12763,8 @@ void tcpClient::updateServerConnectionStatus(bool connected)
  * @param saveToTable 是否保存到数据表格和当前班次表格（默认true）
  * @return 是否处理成功
  */
-bool tcpClient::processSingleJsonObject(const QString &jsonString, bool saveToTable, bool fromEdSoftware)
+bool tcpClient::processSingleJsonObject(const QString &jsonString, bool saveToTable)
 {
-    Q_UNUSED(fromEdSoftware);
     QJsonParseError error;
     QJsonDocument doc = QJsonDocument::fromJson(jsonString.toUtf8(), &error);
     
@@ -12974,7 +12853,7 @@ bool tcpClient::processSingleJsonObject(const QString &jsonString, bool saveToTa
     // 给数据表格添加记录（只有当saveToTable为true时才添加）
     if (saveToTable && !modelName.isEmpty() && !modelCode.isEmpty()) {
         // 数据始终写库（筛选只影响数据表格展示）
-        insertDataRecord(actualSlotNumber, status, modelName, modelCode, count, currentTime, QStringLiteral("ed"));
+        insertDataRecord(actualSlotNumber, status, modelName, modelCode, count, currentTime);
 
         // 数据表格：命中当前筛选条件才插入（筛选时表格由 SQL 重建，实时行需手动校验）
         if (matchesActiveTableFilter(actualSlotNumber, status, modelCode, modelName, count, currentTime)) {
@@ -14236,7 +14115,7 @@ int tcpClient::findCompleteJsonObject(const QByteArray &buffer)
  * @param data JSON数据
  * @param saveToTable 是否保存到数据表格和当前班次表格（默认true）
  */
-void tcpClient::processServerJsonData(const QByteArray &data, bool saveToTable, bool fromEdSoftware)
+void tcpClient::processServerJsonData(const QByteArray &data, bool saveToTable)
 {
     // 清理数据：移除可能的控制字符和空白字符
     QByteArray cleanedData = data;
@@ -14333,7 +14212,7 @@ void tcpClient::processServerJsonData(const QByteArray &data, bool saveToTable, 
     // 处理每个JSON对象
     int successCount = 0;
     for (int i = 0; i < jsonObjects.size(); ++i) {
-        if (processSingleJsonObject(jsonObjects[i], saveToTable, fromEdSoftware)) {
+        if (processSingleJsonObject(jsonObjects[i], saveToTable)) {
             successCount++;
         }
     }
@@ -15892,36 +15771,6 @@ void tcpClient::saveShiftRecord(const QString &shiftType)
 }
 
 /**
- * @brief 保存ED软件连接配置按钮点击处理
- */
-void tcpClient::onSaveEdSoftwareConnectionConfigClicked()
-{
-    if (!lineEditEdSoftwareIP || !lineEditEdSoftwarePort) {
-        QMessageBox::warning(this, "错误", "ED软件连接设置未初始化！");
-        return;
-    }
-    
-    QString ip = lineEditEdSoftwareIP->text().trimmed();
-    QString portStr = lineEditEdSoftwarePort->text().trimmed();
-    
-    // 验证输入
-    if (ip.isEmpty()) {
-        QMessageBox::warning(this, "配置错误", "ED软件IP地址不能为空！");
-        return;
-    }
-    
-    bool ok;
-    int port = portStr.toInt(&ok);
-    if (!ok || port <= 0 || port > 65535) {
-        QMessageBox::warning(this, "配置错误", "请输入有效的端口号(1-65535)！");
-        return;
-    }
-    
-    saveConnectionConfig("ed_software", ip, port);
-    QMessageBox::information(this, "保存成功", QString("ED软件连接配置已保存！\n\nIP: %1\n端口: %2").arg(ip).arg(port));
-}
-
-/**
  * @brief 初始化班次设置表
  */
 void tcpClient::initShiftConfigTable()
@@ -16124,213 +15973,6 @@ void tcpClient::loadShiftConfig()
 void tcpClient::onSaveShiftConfigClicked()
 {
     saveShiftConfig();
-}
-
-/**
- * @brief ED软件连接按钮点击处理
- */
-void tcpClient::onEdSoftwareConnectClicked()
-{
-    if (!lineEditEdSoftwareIP || !lineEditEdSoftwarePort) {
-        QMessageBox::warning(this, "错误", "ED软件连接设置未初始化！");
-        return;
-    }
-    
-    QString edSoftwareIP = lineEditEdSoftwareIP->text().trimmed();
-    QString portStr = lineEditEdSoftwarePort->text().trimmed();
-
-    qInfo() << "用户尝试连接ED软件:" << edSoftwareIP << ":" << portStr;
-
-    // 验证IP地址
-    if (edSoftwareIP.isEmpty()) {
-        QString errorMsg = "请输入ED软件IP地址";
-        QMessageBox::warning(this, "警告", errorMsg);
-        qWarning() << errorMsg;
-        return;
-    }
-
-    // 验证端口号
-    bool ok;
-    int port = portStr.toInt(&ok);
-    if (!ok || port <= 0 || port > 65535) {
-        QString errorMsg = "请输入有效的端口号(1-65535)";
-        QMessageBox::warning(this, "警告", errorMsg);
-        qWarning() << errorMsg << "输入值:" << portStr;
-        return;
-    }
-
-    // 开始连接
-    m_edSoftwareManualDisconnect = false; // 用户主动连接，允许后续非手动断开时自动重连
-    QString connectMsg = QString("正在连接到ED软件 %1:%2...").arg(edSoftwareIP).arg(port);
-    appendToLog(connectMsg);
-    qInfo() << connectMsg;
-
-    m_edSoftwareSocket->connectToHost(edSoftwareIP, port);
-    m_edSoftwareConnectionTimer->start();
-
-    pushButtonEdSoftwareConnect->setEnabled(false);
-}
-
-/**
- * @brief ED软件断开按钮点击处理
- */
-void tcpClient::onEdSoftwareDisconnectClicked()
-{
-    if (m_edSoftwareSocket->state() == QAbstractSocket::ConnectedState) {
-        m_edSoftwareManualDisconnect = true; // 用户手动断开，不再自动重连
-        m_edSoftwareAutoReconnectTimer->stop();
-        m_edSoftwareSocket->disconnectFromHost();
-        appendToLog("正在断开ED软件连接...");
-    }
-}
-
-/**
- * @brief ED软件Socket连接成功处理
- */
-void tcpClient::onEdSoftwareSocketConnected()
-{
-    m_edSoftwareConnectionTimer->stop();
-    m_edSoftwareAutoReconnectTimer->stop(); // 连接成功，停止自动重连定时器
-    m_isEdSoftwareConnected = true;
-    updateEdSoftwareConnectionStatus(true);
-    
-    QString successMsg = "ED软件连接成功！";
-    appendToLog(successMsg, false);
-    qInfo() << successMsg << "ED软件地址:" << m_edSoftwareSocket->peerAddress().toString() << "端口:" << m_edSoftwareSocket->peerPort();
-}
-
-/**
- * @brief ED软件Socket断开连接处理
- */
-void tcpClient::onEdSoftwareSocketDisconnected()
-{
-    m_edSoftwareConnectionTimer->stop();
-    m_isEdSoftwareConnected = false;
-    updateEdSoftwareConnectionStatus(false);
-    
-    appendToLog("ED软件连接已断开", false);
-    
-    // 仅当非用户手动断开时启动自动重连定时器
-    if (!m_edSoftwareManualDisconnect && !m_edSoftwareAutoReconnectTimer->isActive()) {
-        m_edSoftwareAutoReconnectTimer->start();
-    }
-}
-
-/**
- * @brief ED软件Socket错误处理
- * @param error 错误类型
- */
-void tcpClient::onEdSoftwareSocketError(QAbstractSocket::SocketError error)
-{
-    m_edSoftwareConnectionTimer->stop();
-    m_isEdSoftwareConnected = false;
-    updateEdSoftwareConnectionStatus(false);
-
-    QString errorMsg = m_edSoftwareSocket->errorString();
-    appendToLog(QString("ED软件连接错误: %1").arg(errorMsg), true);
-    
-    // 仅当非用户手动断开时启动自动重连定时器
-    if (!m_edSoftwareManualDisconnect && !m_edSoftwareAutoReconnectTimer->isActive()) {
-        m_edSoftwareAutoReconnectTimer->start();
-    }
-}
-
-/**
- * @brief ED软件自动重连处理
- */
-void tcpClient::onEdSoftwareAutoReconnect()
-{
-    if (m_isEdSoftwareConnected || m_edSoftwareSocket->state() == QAbstractSocket::ConnectedState) {
-        m_edSoftwareAutoReconnectTimer->stop();
-        return;
-    }
-    if (m_edSoftwareSocket->state() == QAbstractSocket::ConnectingState) {
-        return;
-    }
-    if (!lineEditEdSoftwareIP || !lineEditEdSoftwarePort) {
-        return;
-    }
-    QString edIP = lineEditEdSoftwareIP->text().trimmed();
-    QString portStr = lineEditEdSoftwarePort->text().trimmed();
-    bool ok = false;
-    int port = portStr.toInt(&ok);
-    if (edIP.isEmpty() || !ok || port <= 0 || port > 65535) {
-        return;
-    }
-    m_edSoftwareSocket->connectToHost(edIP, port);
-    m_edSoftwareConnectionTimer->start();
-    pushButtonEdSoftwareConnect->setEnabled(false);
-}
-
-/**
- * @brief ED软件Socket数据可读处理
- */
-void tcpClient::onEdSoftwareSocketReadyRead()
-{
-    QByteArray data = m_edSoftwareSocket->readAll();
-    appendToLog(QString("收到ED软件数据: %1 字节").arg(data.size()), false);
-    qDebug() << "ED软件数据:" << data;
-
-    // P1：投递工作线程清洗/拆包；标记来自 ED
-    if (m_dataProcessWorker) {
-        QMetaObject::invokeMethod(m_dataProcessWorker, "submitJsonPacket", Qt::QueuedConnection,
-                                  Q_ARG(QByteArray, data),
-                                  Q_ARG(bool, true),
-                                  Q_ARG(bool, true));
-    } else {
-        processServerJsonData(data, true, true);
-    }
-}
-
-/**
- * @brief ED软件连接超时处理
- */
-void tcpClient::onEdSoftwareConnectionTimeout()
-{
-    m_edSoftwareSocket->abort();
-    appendToLog("ED软件连接超时", true);
-    updateEdSoftwareConnectionStatus(false);
-    
-    // 仅当非用户手动断开时启动自动重连定时器
-    if (!m_edSoftwareManualDisconnect && !m_edSoftwareAutoReconnectTimer->isActive()) {
-        m_edSoftwareAutoReconnectTimer->start();
-    }
-}
-
-/**
- * @brief 更新ED软件连接状态显示
- * @param connected 连接状态
- */
-void tcpClient::updateEdSoftwareConnectionStatus(bool connected)
-{
-    if (!labelEdSoftwareConnectionStatus || !pushButtonEdSoftwareConnect || !pushButtonEdSoftwareDisconnect) {
-        return;
-    }
-    
-    if (connected) {
-        labelEdSoftwareConnectionStatus->setText("已连接");
-        pushButtonEdSoftwareConnect->setEnabled(false);
-        pushButtonEdSoftwareDisconnect->setEnabled(true);
-        if (lineEditEdSoftwareIP) lineEditEdSoftwareIP->setEnabled(false);
-        if (lineEditEdSoftwarePort) lineEditEdSoftwarePort->setEnabled(false);
-    } else {
-        labelEdSoftwareConnectionStatus->setText("未连接");
-        pushButtonEdSoftwareConnect->setEnabled(true);
-        pushButtonEdSoftwareDisconnect->setEnabled(false);
-        if (lineEditEdSoftwareIP) lineEditEdSoftwareIP->setEnabled(true);
-        if (lineEditEdSoftwarePort) lineEditEdSoftwarePort->setEnabled(true);
-    }
-    
-    // 更新右下角状态标签
-    if (m_labelEdSoftwareStatus) {
-        if (connected) {
-            m_labelEdSoftwareStatus->setText("ED软件: 已连接");
-            m_labelEdSoftwareStatus->setStyleSheet("QLabel { color: green; font-weight: bold; }");
-        } else {
-            m_labelEdSoftwareStatus->setText("ED软件: 未连接");
-            m_labelEdSoftwareStatus->setStyleSheet("QLabel { color: red; font-weight: bold; }");
-        }
-    }
 }
 
 /**

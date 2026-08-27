@@ -17,13 +17,12 @@ void DataProcessWorker::submitPlcPacket(const QByteArray &data, bool ackAlreadyS
     tryDispatchNext();
 }
 
-void DataProcessWorker::submitJsonPacket(const QByteArray &data, bool saveToTable, bool fromEdSoftware)
+void DataProcessWorker::submitJsonPacket(const QByteArray &data, bool saveToTable)
 {
     Job job;
     job.type = JobType::Json;
     job.data = data;
     job.saveToTable = saveToTable;
-    job.fromEdSoftware = fromEdSoftware;
     m_queue.enqueue(job);
     tryDispatchNext();
 }
@@ -55,7 +54,7 @@ void DataProcessWorker::tryDispatchNext()
 
     // JSON：在工作线程完成清洗/拆包，主线程只跑业务
     const QStringList objects = prepareJsonObjects(job.data);
-    emit applyJsonObjects(objects, job.saveToTable, job.fromEdSoftware);
+    emit applyJsonObjects(objects, job.saveToTable);
 }
 
 QStringList DataProcessWorker::prepareJsonObjects(const QByteArray &data)

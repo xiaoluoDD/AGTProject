@@ -18,13 +18,13 @@ public:
 
 public slots:
     void submitPlcPacket(const QByteArray &data, bool ackAlreadySent);
-    void submitJsonPacket(const QByteArray &data, bool saveToTable, bool fromEdSoftware);
+    void submitJsonPacket(const QByteArray &data, bool saveToTable);
     void plcApplyFinished();
     void jsonApplyFinished();
 
 signals:
     void applyPlcPacket(const QByteArray &data, bool ackAlreadySent);
-    void applyJsonObjects(const QStringList &jsonObjects, bool saveToTable, bool fromEdSoftware);
+    void applyJsonObjects(const QStringList &jsonObjects, bool saveToTable);
 
 private:
     enum class JobType {
@@ -36,7 +36,6 @@ private:
         QByteArray data;
         bool ackAlreadySent = false;
         bool saveToTable = true;
-        bool fromEdSoftware = false;
     };
 
     void tryDispatchNext();
