@@ -144,6 +144,59 @@ QString parseAssemblyIdFromJsonObject(const QJsonObject &item)
 }
 } // namespace ProductionInstructionColumn
 
+namespace {
+constexpr int kPlcInputSourceRole = Qt::UserRole + 1;
+constexpr int kPlcMappedSeqRole = Qt::UserRole + 2;
+const QString kPlcInputSourceConfirm = QStringLiteral("confirm");
+const QString kPlcInputSourceManual = QStringLiteral("manual");
+
+QString plcInputSource(const QTableWidget *table, int row)
+{
+    if (!table || row < 0 || row >= table->rowCount()) {
+        return QString();
+    }
+    if (QTableWidgetItem *item = table->item(row, ProductionInstructionColumn::kPlcMapping)) {
+        return item->data(kPlcInputSourceRole).toString().trimmed();
+    }
+    return QString();
+}
+
+void setPlcInputSource(QTableWidget *table, int row, const QString &source)
+{
+    if (!table || row < 0 || row >= table->rowCount()) {
+        return;
+    }
+    QTableWidgetItem *item = table->item(row, ProductionInstructionColumn::kPlcMapping);
+    if (!item) {
+        item = new QTableWidgetItem();
+        item->setTextAlignment(Qt::AlignCenter);
+        table->setItem(row, ProductionInstructionColumn::kPlcMapping, item);
+    }
+    item->setData(kPlcInputSourceRole, source);
+}
+
+void refreshPlcMappingDisplay(QTableWidget *table, int row)
+{
+    if (!table || row < 0 || row >= table->rowCount()) {
+        return;
+    }
+    QTableWidgetItem *item = table->item(row, ProductionInstructionColumn::kPlcMapping);
+    if (!item) {
+        item = new QTableWidgetItem();
+        item->setTextAlignment(Qt::AlignCenter);
+        table->setItem(row, ProductionInstructionColumn::kPlcMapping, item);
+    }
+
+    const QString source = item->data(kPlcInputSourceRole).toString().trimmed();
+    if (source == kPlcInputSourceManual) {
+        item->setText(QStringLiteral("手动"));
+    } else {
+        const int mappedSeq = item->data(kPlcMappedSeqRole).toInt();
+        item->setText(mappedSeq > 0 ? QString::number(mappedSeq) : QString());
+    }
+}
+} // namespace
+
 namespace ModelBindingCamry {
 
 bool isDualLineCamryPart(const QString &vehiclePartName)
@@ -2292,7 +2345,7 @@ void tcpClient::setupProductionInstructionComparePage()
     serverLayout->addWidget(m_productionInstructionServerTable, 1);
 
     // —— 中间：空托盘返回 + 空托盘工作区 ——
-    QGroupBox *plcGroup = new QGroupBox(QStringLiteral("空托盘车型（PLC）"), productionInstructionComparePage);
+    QGroupBox *plcGroup = new QGroupBox(QStringLiteral("车型对比（PLC）"), productionInstructionComparePage);
     QVBoxLayout *plcLayout = new QVBoxLayout(plcGroup);
     plcLayout->setSpacing(8);
 
@@ -2313,7 +2366,7 @@ void tcpClient::setupProductionInstructionComparePage()
             &tcpClient::onProductionInstructionPlcInTransitClearClicked);
 
     QHBoxLayout *plcWorkHeader = new QHBoxLayout();
-    QLabel *plcWorkLabel = new QLabel(QStringLiteral("空托盘车型"), plcGroup);
+    QLabel *plcWorkLabel = new QLabel(QStringLiteral("车型对比"), plcGroup);
     plcWorkLabel->setStyleSheet(QStringLiteral("font-weight: bold;"));
     QPushButton *plcWorkClearButton = new QPushButton(QStringLiteral("一键清空"), plcGroup);
     plcWorkClearButton->setMinimumHeight(28);
@@ -2508,6 +2561,14 @@ void tcpClient::shiftProductionInstructionPlcWorkRowsUp(int fromRow)
                 m_productionInstructionPlcTable->setItem(dstRow, col, dstItem);
             }
             dstItem->setText(text);
+            // 上移工作行时必须同步复制来源/映射元数据，否则目标行可能
+            // 残留上一条确认行的标记，导致手动录入被误判为确认来源。
+            if (col == ProductionInstructionColumn::kPlcMapping) {
+                dstItem->setData(kPlcInputSourceRole,
+                                 srcItem ? srcItem->data(kPlcInputSourceRole) : QVariant());
+                dstItem->setData(kPlcMappedSeqRole,
+                                 srcItem ? srcItem->data(kPlcMappedSeqRole) : QVariant());
+            }
         }
     };
 
@@ -2701,6 +2762,11 @@ int tcpClient::moveProductionInstructionServerRowToPlc(int row)
     };
 
     setPlcCell(ProductionInstructionColumn::kPlcMapping, QString::number(mappedSeq));
+    QTableWidgetItem *mapItem = m_productionInstructionPlcTable->item(targetRow, ProductionInstructionColumn::kPlcMapping);
+    if (mapItem) {
+        mapItem->setData(kPlcMappedSeqRole, mappedSeq);
+    }
+    setPlcInputSource(m_productionInstructionPlcTable, targetRow, kPlcInputSourceConfirm);
 
     if (QTableWidgetItem *lineItem =
             m_productionInstructionServerTable->item(row, ProductionInstructionColumn::kProductionLine)) {
@@ -2722,6 +2788,7 @@ int tcpClient::moveProductionInstructionServerRowToPlc(int row)
     m_productionInstructionPlcRowTimes[targetRow] =
         QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
     applyProductionInstructionPlcRowStatus(targetRow);
+    refreshPlcMappingDisplay(m_productionInstructionPlcTable, targetRow);
     return targetRow;
 }
 
@@ -2772,7 +2839,12 @@ void tcpClient::clearProductionInstructionPlcWorkRow(int row)
     m_productionInstructionPlcMatchSuccessRows.remove(row);
     m_productionInstructionPlcMatchFailedRows.remove(row);
     m_productionInstructionPlcRowTimes.remove(row);
+    setPlcInputSource(m_productionInstructionPlcTable, row, QString());
+    if (QTableWidgetItem *mapItem = m_productionInstructionPlcTable->item(row, ProductionInstructionColumn::kPlcMapping)) {
+        mapItem->setData(kPlcMappedSeqRole, 0);
+    }
     applyProductionInstructionPlcRowStatus(row);
+    refreshPlcMappingDisplay(m_productionInstructionPlcTable, row);
 }
 
 void tcpClient::saveProductionInstructionServerRowToHistory(int row)
@@ -2846,21 +2918,30 @@ void tcpClient::saveProductionInstructionPlcRowToHistory(int row, int compareSta
 
     const QString archiveTime =
         QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+    const QString recordTime = m_productionInstructionPlcRowTimes.value(row).trimmed().isEmpty()
+                                   ? archiveTime
+                                   : m_productionInstructionPlcRowTimes.value(row).trimmed();
     QSqlQuery query(db);
     query.prepare(QStringLiteral(
         "INSERT INTO production_instruction_plc_history "
         "(archive_time, record_time, seq_no, mapped_seq, production_line, vehicle1, vehicle2, vehicle3, "
-        "pending_compare, compare_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+        "pending_compare, compare_status, input_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
     query.addBindValue(archiveTime);
-    query.addBindValue(m_productionInstructionPlcRowTimes.value(row));
+    query.addBindValue(recordTime);
     query.addBindValue(row + 1);
-    query.addBindValue(cellText(ProductionInstructionColumn::kPlcMapping));
+    const QString inputSource = plcInputSource(m_productionInstructionPlcTable, row);
+    if (inputSource == kPlcInputSourceManual) {
+        query.addBindValue(QVariant());
+    } else {
+        query.addBindValue(cellText(ProductionInstructionColumn::kPlcMapping).toInt());
+    }
     query.addBindValue(cellText(ProductionInstructionColumn::kPlcProductionLine));
     query.addBindValue(v1);
     query.addBindValue(v2);
     query.addBindValue(v3);
     query.addBindValue(compareStatus == 1 ? 1 : 0);
     query.addBindValue(compareStatus);
+    query.addBindValue(inputSource.isEmpty() ? kPlcInputSourceConfirm : inputSource);
     if (!query.exec()) {
         appendToLog(QStringLiteral("保存空托盘车型历史第 %1 行失败: %2")
                        .arg(row + 1)
@@ -3511,6 +3592,17 @@ void tcpClient::onProductionInstructionPlcCellDoubleClicked(int row, int column)
     }
 
     const QString oldValue = cellItem->text().trimmed();
+    bool hadVehicleData = false;
+    if (isVehicle) {
+        for (int vehicleCol = ProductionInstructionColumn::kPlcVehicleFirst;
+             vehicleCol <= ProductionInstructionColumn::kPlcVehicleLast; ++vehicleCol) {
+            QTableWidgetItem *vehicleItem = m_productionInstructionPlcTable->item(row, vehicleCol);
+            if (vehicleItem && !vehicleItem->text().trimmed().isEmpty()) {
+                hadVehicleData = true;
+                break;
+            }
+        }
+    }
     int seqNo = row + 1;
     if (QTableWidgetItem *seqItem = m_productionInstructionPlcTable->item(row, 0)) {
         const int parsedSeq = seqItem->text().trimmed().toInt();
@@ -3575,6 +3667,40 @@ void tcpClient::onProductionInstructionPlcCellDoubleClicked(int row, int column)
     }
 
     cellItem->setText(newValue);
+    const QString oldSource = plcInputSource(m_productionInstructionPlcTable, row);
+    // 空白行第一次录入车型即为“手动”入口。即使映射列之前因旧数据/行移动
+    // 显示了自动序号，也不能把这次录入误判成左侧确认行。
+    if (isVehicle && (!hadVehicleData || oldSource != kPlcInputSourceConfirm)) {
+        QTableWidgetItem *mapItem = m_productionInstructionPlcTable->item(row, ProductionInstructionColumn::kPlcMapping);
+        if (!mapItem) {
+            mapItem = new QTableWidgetItem();
+            mapItem->setTextAlignment(Qt::AlignCenter);
+            m_productionInstructionPlcTable->setItem(row, ProductionInstructionColumn::kPlcMapping, mapItem);
+        }
+        mapItem->setData(kPlcInputSourceRole, kPlcInputSourceManual);
+        mapItem->setData(kPlcMappedSeqRole, 0);
+        mapItem->setText(QStringLiteral("手动"));
+        m_productionInstructionPlcPendingCompareRows.insert(row);
+        m_productionInstructionPlcMatchSuccessRows.remove(row);
+        m_productionInstructionPlcMatchFailedRows.remove(row);
+        if (!m_productionInstructionPlcRowTimes.contains(row)
+            || m_productionInstructionPlcRowTimes.value(row).trimmed().isEmpty()) {
+            m_productionInstructionPlcRowTimes[row] =
+                QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+        }
+    } else if (isVehicle && oldSource == kPlcInputSourceConfirm) {
+        QTableWidgetItem *mapItem = m_productionInstructionPlcTable->item(row, ProductionInstructionColumn::kPlcMapping);
+        if (mapItem) {
+            mapItem->setData(kPlcInputSourceRole, kPlcInputSourceConfirm);
+            if (mapItem->data(kPlcMappedSeqRole).toInt() <= 0) {
+                mapItem->setData(kPlcMappedSeqRole, seqNo);
+            }
+            mapItem->setText(mapItem->data(kPlcMappedSeqRole).toInt() > 0
+                                 ? QString::number(mapItem->data(kPlcMappedSeqRole).toInt())
+                                 : QString());
+        }
+    }
+    refreshPlcMappingDisplay(m_productionInstructionPlcTable, row);
     applyProductionInstructionPlcRowStatus(row);
     saveProductionInstructionPlcToDb();
 
@@ -4651,7 +4777,7 @@ void tcpClient::saveProductionInstructionPlcToDb()
     QSqlQuery insQuery(db);
     insQuery.prepare(QStringLiteral(
         "INSERT INTO production_instruction_plc (seq_no, mapped_seq, production_line, vehicle1, vehicle2, "
-        "vehicle3, pending_compare, record_time, compare_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+        "vehicle3, pending_compare, record_time, compare_status, input_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
 
     // 路上区：seq 1-7（无映射）
     for (int row = 0; row < ProductionInstructionColumn::kInTransitRowCount; ++row) {
@@ -4676,6 +4802,7 @@ void tcpClient::saveProductionInstructionPlcToDb()
         insQuery.addBindValue(0);
         insQuery.addBindValue(QString());
         insQuery.addBindValue(compareStatus);
+        insQuery.addBindValue(QString());
         if (!insQuery.exec()) {
             appendToLog(QStringLiteral("保存生产指示PLC路上区第 %1 行失败: %2")
                             .arg(row + 1)
@@ -4703,12 +4830,47 @@ void tcpClient::saveProductionInstructionPlcToDb()
         }
 
         const int seqNo = row + ProductionInstructionColumn::kWorkDbSeqOffset;
+        QString inputSource = plcInputSource(m_productionInstructionPlcTable, row);
         const QString mappedText = cellText(ProductionInstructionColumn::kPlcMapping);
+        bool hasRowData = false;
+        for (int col = ProductionInstructionColumn::kPlcProductionLine;
+             col <= ProductionInstructionColumn::kPlcVehicleLast; ++col) {
+            if (!cellText(col).isEmpty()) {
+                hasRowData = true;
+                break;
+            }
+        }
         insQuery.addBindValue(seqNo);
-        if (mappedText.isEmpty()) {
+        if (!hasRowData) {
+            inputSource.clear();
             insQuery.addBindValue(QVariant());
+            setPlcInputSource(m_productionInstructionPlcTable, row, QString());
+            if (QTableWidgetItem *mapItem =
+                    m_productionInstructionPlcTable->item(row, ProductionInstructionColumn::kPlcMapping)) {
+                mapItem->setData(kPlcMappedSeqRole, 0);
+            }
+            m_productionInstructionPlcPendingCompareRows.remove(row);
+            m_productionInstructionPlcMatchSuccessRows.remove(row);
+            m_productionInstructionPlcMatchFailedRows.remove(row);
+        } else if (inputSource == kPlcInputSourceManual) {
+            insQuery.addBindValue(QVariant());
+        } else if (mappedText.isEmpty()) {
+            insQuery.addBindValue(QVariant());
+            setPlcInputSource(m_productionInstructionPlcTable, row, kPlcInputSourceManual);
+            inputSource = kPlcInputSourceManual;
         } else {
-            insQuery.addBindValue(mappedText.toInt());
+            const int mappedSeq = mappedText.toInt();
+            insQuery.addBindValue(mappedSeq > 0 ? QVariant(mappedSeq) : QVariant());
+            if (inputSource.isEmpty()) {
+                // 只有左侧确认写入时才是 confirm；没有来源标记的数字映射
+                // 可能是旧逻辑自动生成的序号，应按手动录入保存。
+                setPlcInputSource(m_productionInstructionPlcTable, row, kPlcInputSourceManual);
+                inputSource = kPlcInputSourceManual;
+                if (QTableWidgetItem *mapItem =
+                        m_productionInstructionPlcTable->item(row, ProductionInstructionColumn::kPlcMapping)) {
+                    mapItem->setData(kPlcMappedSeqRole, 0);
+                }
+            }
         }
         insQuery.addBindValue(cellText(ProductionInstructionColumn::kPlcProductionLine));
         insQuery.addBindValue(cellText(ProductionInstructionColumn::kPlcVehicle1));
@@ -4717,6 +4879,8 @@ void tcpClient::saveProductionInstructionPlcToDb()
         insQuery.addBindValue(compareStatus == 1 ? 1 : 0);
         insQuery.addBindValue(m_productionInstructionPlcRowTimes.value(row));
         insQuery.addBindValue(compareStatus);
+        insQuery.addBindValue(inputSource);
+        refreshPlcMappingDisplay(m_productionInstructionPlcTable, row);
         if (!insQuery.exec()) {
             appendToLog(QStringLiteral("保存生产指示PLC工作区第 %1 行失败: %2")
                             .arg(row + 1)
@@ -4767,7 +4931,7 @@ void tcpClient::loadProductionInstructionPlcFromDb()
     QSqlQuery query(db);
     if (!query.exec(QStringLiteral(
             "SELECT seq_no, production_line, vehicle1, vehicle2, vehicle3, pending_compare, record_time, "
-            "compare_status, mapped_seq FROM production_instruction_plc ORDER BY seq_no"))) {
+            "compare_status, mapped_seq, input_source FROM production_instruction_plc ORDER BY seq_no"))) {
         qWarning() << "加载生产指示PLC表失败:" << query.lastError().text();
         return;
     }
@@ -4780,6 +4944,7 @@ void tcpClient::loadProductionInstructionPlcFromDb()
 
     const QSqlRecord rec = query.record();
     const int mappedSeqIdx = rec.indexOf(QStringLiteral("mapped_seq"));
+    const int inputSourceIdx = rec.indexOf(QStringLiteral("input_source"));
 
     do {
         const int seqNo = query.value(0).toInt();
@@ -4804,6 +4969,7 @@ void tcpClient::loadProductionInstructionPlcFromDb()
                 }
                 item->setText(query.value(2 + i).toString());
             }
+            setPlcInputSource(m_productionInstructionPlcInTransitTable, row, QString());
             if (compareStatus == 2) {
                 m_productionInstructionPlcInTransitSuccessRows.insert(row);
             } else if (compareStatus == 3) {
@@ -4832,11 +4998,26 @@ void tcpClient::loadProductionInstructionPlcFromDb()
 
         if (mappedSeqIdx >= 0 && !query.value(mappedSeqIdx).isNull()) {
             const int mappedSeq = query.value(mappedSeqIdx).toInt();
-            setPlcCell(ProductionInstructionColumn::kPlcMapping,
-                       mappedSeq > 0 ? QString::number(mappedSeq) : QString());
+            QTableWidgetItem *mapItem = m_productionInstructionPlcTable->item(row, ProductionInstructionColumn::kPlcMapping);
+            if (!mapItem) {
+                mapItem = new QTableWidgetItem();
+                mapItem->setTextAlignment(Qt::AlignCenter);
+                m_productionInstructionPlcTable->setItem(row, ProductionInstructionColumn::kPlcMapping, mapItem);
+            }
+            mapItem->setData(kPlcMappedSeqRole, mappedSeq);
+            mapItem->setData(kPlcInputSourceRole, QStringLiteral("confirm"));
+            mapItem->setText(mappedSeq > 0 ? QString::number(mappedSeq) : QString());
         } else {
             // 兼容旧数据：无映射时默认同行号
-            setPlcCell(ProductionInstructionColumn::kPlcMapping, QString::number(row + 1));
+            QTableWidgetItem *mapItem = m_productionInstructionPlcTable->item(row, ProductionInstructionColumn::kPlcMapping);
+            if (!mapItem) {
+                mapItem = new QTableWidgetItem();
+                mapItem->setTextAlignment(Qt::AlignCenter);
+                m_productionInstructionPlcTable->setItem(row, ProductionInstructionColumn::kPlcMapping, mapItem);
+            }
+            mapItem->setData(kPlcMappedSeqRole, row + 1);
+            mapItem->setData(kPlcInputSourceRole, QStringLiteral("confirm"));
+            mapItem->setText(QString::number(row + 1));
         }
 
         setPlcCell(ProductionInstructionColumn::kPlcProductionLine, query.value(1).toString());
@@ -4844,11 +5025,44 @@ void tcpClient::loadProductionInstructionPlcFromDb()
             setPlcCell(ProductionInstructionColumn::kPlcVehicleFirst + i, query.value(2 + i).toString());
         }
 
+        bool hasRowData = false;
+        for (int col = ProductionInstructionColumn::kPlcProductionLine;
+             col <= ProductionInstructionColumn::kPlcVehicleLast; ++col) {
+            QTableWidgetItem *dataItem = m_productionInstructionPlcTable->item(row, col);
+            if (dataItem && !dataItem->text().trimmed().isEmpty()) {
+                hasRowData = true;
+                break;
+            }
+        }
+
+        const QString inputSource = inputSourceIdx >= 0 ? query.value(inputSourceIdx).toString().trimmed() : QString();
+        if (!hasRowData) {
+            setPlcInputSource(m_productionInstructionPlcTable, row, QString());
+            if (QTableWidgetItem *mapItem = m_productionInstructionPlcTable->item(row, ProductionInstructionColumn::kPlcMapping)) {
+                mapItem->setData(kPlcMappedSeqRole, 0);
+            }
+            m_productionInstructionPlcPendingCompareRows.remove(row);
+        } else if (inputSource == kPlcInputSourceManual) {
+            setPlcInputSource(m_productionInstructionPlcTable, row, kPlcInputSourceManual);
+            QTableWidgetItem *mapItem = m_productionInstructionPlcTable->item(row, ProductionInstructionColumn::kPlcMapping);
+            if (mapItem) {
+                mapItem->setData(kPlcMappedSeqRole, 0);
+            }
+            m_productionInstructionPlcPendingCompareRows.insert(row);
+        } else {
+            setPlcInputSource(m_productionInstructionPlcTable, row, kPlcInputSourceConfirm);
+            QTableWidgetItem *mapItem = m_productionInstructionPlcTable->item(row, ProductionInstructionColumn::kPlcMapping);
+            if (mapItem) {
+                const int mappedSeq = mapItem->data(kPlcMappedSeqRole).toInt();
+                mapItem->setData(kPlcMappedSeqRole, mappedSeq > 0 ? mappedSeq : (row + 1));
+            }
+        }
+
         if (compareStatus == 2) {
             m_productionInstructionPlcMatchSuccessRows.insert(row);
         } else if (compareStatus == 3) {
             m_productionInstructionPlcMatchFailedRows.insert(row);
-        } else if (compareStatus == 1) {
+        } else if (compareStatus == 1 && hasRowData) {
             m_productionInstructionPlcPendingCompareRows.insert(row);
         }
 
@@ -4856,6 +5070,7 @@ void tcpClient::loadProductionInstructionPlcFromDb()
         if (!recordTime.isEmpty()) {
             m_productionInstructionPlcRowTimes[row] = recordTime;
         }
+        refreshPlcMappingDisplay(m_productionInstructionPlcTable, row);
     } while (query.next());
 
     refreshProductionInstructionPlcRowStatuses();
@@ -5256,7 +5471,7 @@ void tcpClient::setupProductionInstructionHistoryRecordDialog()
     m_productionInstructionHistoryTypeCombo = new QComboBox(m_productionInstructionHistoryRecordDialog);
     m_productionInstructionHistoryTypeCombo->addItem(QStringLiteral("生产指示"),
                                                      QStringLiteral("server"));
-    m_productionInstructionHistoryTypeCombo->addItem(QStringLiteral("空托盘车型"),
+    m_productionInstructionHistoryTypeCombo->addItem(QStringLiteral("车型对比"),
                                                      QStringLiteral("plc"));
     m_productionInstructionHistoryTypeCombo->addItem(QStringLiteral("报错记录"),
                                                      QStringLiteral("errors"));
@@ -5348,13 +5563,14 @@ void tcpClient::loadProductionInstructionHistoryRecords()
             "SELECT seq_no, record_time, production_line, vehicle1, vehicle2, vehicle3 "
             "FROM production_instruction_server_history");
     } else if (typeKey == QStringLiteral("plc")) {
-        headers << QStringLiteral("序号") << QStringLiteral("映射") << QStringLiteral("时间")
+        headers << QStringLiteral("序号") << QStringLiteral("映射/来源") << QStringLiteral("时间")
                 << QStringLiteral("状态") << QStringLiteral("产线") << QStringLiteral("车型1")
                 << QStringLiteral("车型2") << QStringLiteral("车型3");
-        dateFilterColumn = QStringLiteral("record_time");
+        dateFilterColumn = QStringLiteral("COALESCE(NULLIF(record_time, ''), archive_time)");
         sql = QStringLiteral(
-            "SELECT seq_no, mapped_seq, record_time, compare_status, production_line, vehicle1, vehicle2, "
-            "vehicle3 FROM production_instruction_plc_history");
+            "SELECT seq_no, mapped_seq, COALESCE(NULLIF(record_time, ''), archive_time), "
+            "compare_status, production_line, vehicle1, vehicle2, "
+            "vehicle3, input_source FROM production_instruction_plc_history");
     } else {
         headers << QStringLiteral("序号") << QStringLiteral("时间") << QStringLiteral("报错信息");
         dateFilterColumn = QStringLiteral("error_time");
@@ -5370,7 +5586,7 @@ void tcpClient::loadProductionInstructionHistoryRecords()
     if (typeKey == QStringLiteral("errors")) {
         sql += QStringLiteral(" ORDER BY error_time DESC, seq_no ASC");
     } else {
-        sql += QStringLiteral(" ORDER BY record_time DESC, seq_no ASC");
+        sql += QStringLiteral(" ORDER BY ") + dateFilterColumn + QStringLiteral(" DESC, seq_no ASC");
     }
 
     QSqlQuery query(db);
@@ -5419,16 +5635,23 @@ void tcpClient::loadProductionInstructionHistoryRecords()
         }
     };
 
+    const QSqlRecord historyRecord = query.record();
+    const int inputSourceIdx = historyRecord.indexOf(QStringLiteral("input_source"));
+
     int row = 0;
     while (query.next()) {
         m_productionInstructionHistoryTable->insertRow(row);
 
         if (typeKey == QStringLiteral("plc")) {
             const int compareStatus = query.value(3).toInt();
+            const QString inputSource = inputSourceIdx >= 0 ? query.value(inputSourceIdx).toString().trimmed()
+                                                            : QString();
+            const QString mappedDisplay =
+                inputSource == kPlcInputSourceManual ? QStringLiteral("手动") : query.value(1).toString();
 
             const QStringList cellTexts = {
                 query.value(0).toString(),
-                query.value(1).isNull() ? QString() : query.value(1).toString(),
+                mappedDisplay,
                 query.value(2).toString(),
                 plcCompareStatusText(compareStatus),
                 query.value(4).toString(),
@@ -7950,6 +8173,7 @@ void tcpClient::createDatabaseTables()
     // 生产指示对比-PLC空托盘表格（固定500行）
     if (query.exec("CREATE TABLE IF NOT EXISTS production_instruction_plc ("
                    "seq_no INT PRIMARY KEY,"
+                   "input_source VARCHAR(16) NULL,"
                    "vehicle1 VARCHAR(255),"
                    "vehicle2 VARCHAR(255),"
                    "vehicle3 VARCHAR(255))")) {
@@ -8005,6 +8229,15 @@ void tcpClient::createDatabaseTables()
                 qWarning() << "production_instruction_plc 增加 mapped_seq 列失败:" << e.text();
             }
         }
+        QSqlQuery alterPlcInputSource;
+        if (!alterPlcInputSource.exec(
+                "ALTER TABLE production_instruction_plc ADD COLUMN input_source VARCHAR(16) NULL")) {
+            const QSqlError e = alterPlcInputSource.lastError();
+            if (e.type() != QSqlError::StatementError
+                || !e.text().contains(QStringLiteral("Duplicate column"), Qt::CaseInsensitive)) {
+                qWarning() << "production_instruction_plc 增加 input_source 列失败:" << e.text();
+            }
+        }
     }
 
     // 生产指示对比-历史记录表
@@ -8046,6 +8279,7 @@ void tcpClient::createDatabaseTables()
                    "id INT PRIMARY KEY AUTO_INCREMENT,"
                    "archive_time VARCHAR(32),"
                    "seq_no INT,"
+                   "input_source VARCHAR(16) NULL,"
                    "vehicle1 VARCHAR(255),"
                    "vehicle2 VARCHAR(255),"
                    "vehicle3 VARCHAR(255),"
@@ -8089,6 +8323,15 @@ void tcpClient::createDatabaseTables()
             if (e.type() != QSqlError::StatementError
                 || !e.text().contains(QStringLiteral("Duplicate column"), Qt::CaseInsensitive)) {
                 qWarning() << "production_instruction_plc_history 增加 mapped_seq 列失败:" << e.text();
+            }
+        }
+        QSqlQuery alterPlcHistoryInputSource;
+        if (!alterPlcHistoryInputSource.exec(
+                "ALTER TABLE production_instruction_plc_history ADD COLUMN input_source VARCHAR(16) NULL")) {
+            const QSqlError e = alterPlcHistoryInputSource.lastError();
+            if (e.type() != QSqlError::StatementError
+                || !e.text().contains(QStringLiteral("Duplicate column"), Qt::CaseInsensitive)) {
+                qWarning() << "production_instruction_plc_history 增加 input_source 列失败:" << e.text();
             }
         }
     }
