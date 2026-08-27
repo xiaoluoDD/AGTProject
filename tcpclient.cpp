@@ -547,8 +547,6 @@ tcpClient::tcpClient(QWidget *parent)
     , m_plcShiftTableStripeEpoch(0)
     , m_realTrayBatchCount(0)
     , m_emptyTrayBatchCount(0)
-    , m_edEmptyReturnBatchCount(0)
-    , m_edEmptyReturnCurrentRow(-1)
     , m_realEntranceLongPressTimer(nullptr)
     , m_emptyEntranceLongPressTimer(nullptr)
     , m_dbHost("localhost")
@@ -3113,171 +3111,13 @@ void tcpClient::appendRealTrayOutToInTransit(const QStringList &vehicles)
     saveProductionInstructionServerToDb();
 }
 
-void tcpClient::handleEdEmptyTrayReturnForInTransit(const QString &modelName, int slotNumber)
+void tcpClient::appendEmptyTrayReturnToInTransit(const QStringList &vehicles)
 {
-    // 对齐原空滑槽搬出：按 slot 填列；新批次推进；满 7 行挤掉第 1 行。
-    // 手动清空某格后，同列优先回填空位，避免再开新行。
-    QTableWidget *table = m_productionInstructionPlcInTransitTable;
-    if (!table || modelName.trimmed().isEmpty()) {
+    if (!m_productionInstructionPlcInTransitTable) {
         return;
     }
-
-    const QString trimmedModel = modelName.trimmed();
-
-    // slotNumber=1/4→车型1，2/5→车型2，3/6→车型3（与原空滑槽左右列一致）
-    int colIndex = -1;
-    if (slotNumber == 1 || slotNumber == 4) {
-        colIndex = 0;
-    } else if (slotNumber == 2 || slotNumber == 5) {
-        colIndex = 1;
-    } else if (slotNumber == 3 || slotNumber == 6) {
-        colIndex = 2;
-    } else {
-        colIndex = m_edEmptyReturnBatchCount % 3;
-    }
-
-    auto cellText = [table](int row, int vehicleColIndex) -> QString {
-        const int col = ProductionInstructionColumn::kInTransitVehicleFirst + vehicleColIndex;
-        QTableWidgetItem *item = table->item(row, col);
-        return item ? item->text().trimmed() : QString();
-    };
-
-    auto rowHasData = [&cellText](int row) -> bool {
-        for (int i = 0; i < 3; ++i) {
-            if (!cellText(row, i).isEmpty()) {
-                return true;
-            }
-        }
-        return false;
-    };
-
-    auto countFilled = [&cellText](int row) -> int {
-        int n = 0;
-        for (int i = 0; i < 3; ++i) {
-            if (!cellText(row, i).isEmpty()) {
-                ++n;
-            }
-        }
-        return n;
-    };
-
-    auto writeCell = [table](int row, int vehicleColIndex, const QString &text) {
-        const int col = ProductionInstructionColumn::kInTransitVehicleFirst + vehicleColIndex;
-        QTableWidgetItem *item = table->item(row, col);
-        if (!item) {
-            item = new QTableWidgetItem();
-            item->setTextAlignment(Qt::AlignCenter);
-            table->setItem(row, col, item);
-        }
-        item->setText(text);
-    };
-
-    auto clearRowVehicles = [table](int row) {
-        for (int col = ProductionInstructionColumn::kInTransitVehicleFirst;
-             col <= ProductionInstructionColumn::kInTransitVehicleLast;
-             ++col) {
-            QTableWidgetItem *item = table->item(row, col);
-            if (!item) {
-                item = new QTableWidgetItem();
-                item->setTextAlignment(Qt::AlignCenter);
-                table->setItem(row, col, item);
-            }
-            item->setText(QString());
-        }
-    };
-
-    auto copyRow = [table](int fromRow, int toRow) {
-        for (int col = ProductionInstructionColumn::kInTransitVehicleFirst;
-             col <= ProductionInstructionColumn::kInTransitVehicleLast;
-             ++col) {
-            QTableWidgetItem *fromItem = table->item(fromRow, col);
-            const QString text = fromItem ? fromItem->text().trimmed() : QString();
-            QTableWidgetItem *toItem = table->item(toRow, col);
-            if (!toItem) {
-                toItem = new QTableWidgetItem();
-                toItem->setTextAlignment(Qt::AlignCenter);
-                table->setItem(toRow, col, toItem);
-            }
-            toItem->setText(text);
-        }
-    };
-
-    auto syncBatchFromRow = [this, &countFilled](int row) {
-        m_edEmptyReturnCurrentRow = row;
-        const int filled = countFilled(row);
-        m_edEmptyReturnBatchCount = (filled >= 3) ? 0 : filled;
-    };
-
-    // 1) 已有数据行中，目标列为空 → 优先补洞（避免清空后再来变成新行）
-    for (int row = 0; row < ProductionInstructionColumn::kInTransitRowCount; ++row) {
-        if (rowHasData(row) && cellText(row, colIndex).isEmpty()) {
-            writeCell(row, colIndex, trimmedModel);
-            applyProductionInstructionPlcInTransitRowStatus(row);
-            syncBatchFromRow(row);
-            saveProductionInstructionPlcToDb();
-            appendToLog(QStringLiteral("空托盘返回: 回填行%1 车型%2=%3（本批进度 %4/3，slot=%5）")
-                            .arg(row + 1)
-                            .arg(colIndex + 1)
-                            .arg(trimmedModel)
-                            .arg(m_edEmptyReturnBatchCount == 0 ? 3 : m_edEmptyReturnBatchCount)
-                            .arg(slotNumber),
-                        false);
-            return;
-        }
-    }
-
-    // 2) 新批次：末行未满则续写；否则推进新行（满表则挤掉第1行）
-    if (m_edEmptyReturnBatchCount == 0) {
-        int lastDataRow = -1;
-        for (int row = ProductionInstructionColumn::kInTransitRowCount - 1; row >= 0; --row) {
-            if (rowHasData(row)) {
-                lastDataRow = row;
-                break;
-            }
-        }
-        if (lastDataRow >= 0 && countFilled(lastDataRow) < 3) {
-            m_edEmptyReturnCurrentRow = lastDataRow;
-            m_edEmptyReturnBatchCount = countFilled(lastDataRow);
-        } else {
-            int targetRow = -1;
-            for (int row = 0; row < ProductionInstructionColumn::kInTransitRowCount; ++row) {
-                if (!rowHasData(row)) {
-                    targetRow = row;
-                    break;
-                }
-            }
-            if (targetRow < 0) {
-                shiftProductionInstructionPlcInTransitCompareStatusesUp();
-                for (int row = 0; row < ProductionInstructionColumn::kInTransitRowCount - 1; ++row) {
-                    copyRow(row + 1, row);
-                    applyProductionInstructionPlcInTransitRowStatus(row);
-                }
-                targetRow = ProductionInstructionColumn::kInTransitRowCount - 1;
-                m_productionInstructionPlcInTransitSuccessRows.remove(targetRow);
-                m_productionInstructionPlcInTransitFailedRows.remove(targetRow);
-            }
-            clearRowVehicles(targetRow);
-            m_edEmptyReturnCurrentRow = targetRow;
-        }
-    }
-
-    if (m_edEmptyReturnCurrentRow < 0
-        || m_edEmptyReturnCurrentRow >= ProductionInstructionColumn::kInTransitRowCount) {
-        m_edEmptyReturnCurrentRow = ProductionInstructionColumn::kInTransitRowCount - 1;
-    }
-
-    writeCell(m_edEmptyReturnCurrentRow, colIndex, trimmedModel);
-    applyProductionInstructionPlcInTransitRowStatus(m_edEmptyReturnCurrentRow);
-    syncBatchFromRow(m_edEmptyReturnCurrentRow);
+    appendProductionInstructionInTransitRow(m_productionInstructionPlcInTransitTable, vehicles, true);
     saveProductionInstructionPlcToDb();
-
-    appendToLog(QStringLiteral("空托盘返回: 行%1 车型%2=%3（本批进度 %4/3，slot=%5）")
-                    .arg(m_edEmptyReturnCurrentRow + 1)
-                    .arg(colIndex + 1)
-                    .arg(trimmedModel)
-                    .arg(m_edEmptyReturnBatchCount == 0 ? 3 : m_edEmptyReturnBatchCount)
-                    .arg(slotNumber),
-                false);
 }
 
 void tcpClient::handleProductionInstructionCompareSuccess(int workRow)
@@ -4154,8 +3994,6 @@ void tcpClient::clearProductionInstructionPlcInTransitTable()
     }
     m_productionInstructionPlcInTransitSuccessRows.clear();
     m_productionInstructionPlcInTransitFailedRows.clear();
-    m_edEmptyReturnBatchCount = 0;
-    m_edEmptyReturnCurrentRow = -1;
     saveProductionInstructionPlcToDb();
 }
 
@@ -7309,27 +7147,39 @@ void tcpClient::processHexData(const QByteArray &data, bool ackAlreadySent)
         }
     }
 
-    // 实托盘搬出上路途表必须在 5 秒防重复之后追加，避免 PLC 重发报文造成重复行。
+    // 实托盘搬出和空托盘搬入均在 5 秒防重复之后追加，避免 PLC 重发报文造成重复行。
     if (!processedTrays.isEmpty()) {
         QStringList deduplicatedRealTrayOutModels(3, QString());
+        QStringList deduplicatedEmptyTrayInModels(3, QString());
         bool hasDeduplicatedRealTrayOut = false;
+        bool hasDeduplicatedEmptyTrayIn = false;
         for (const TrayInfo &tray : processedTrays) {
-            if (!tray.isRealTray || tray.statusStr != QStringLiteral("实托盘搬出")
-                || tray.modelCode == 0) {
+            if (tray.modelCode == 0) {
                 continue;
             }
             const QString modelName = resolveVehicleNameByModelCode(tray.modelCode);
             if (modelName.isEmpty()) {
                 continue;
             }
-            const int index = tray.slotNo - 1;
-            if (index >= 0 && index < deduplicatedRealTrayOutModels.size()) {
-                deduplicatedRealTrayOutModels[index] = modelName;
-                hasDeduplicatedRealTrayOut = true;
+            if (tray.isRealTray && tray.statusStr == QStringLiteral("实托盘搬出")) {
+                const int index = tray.slotNo - 1;
+                if (index >= 0 && index < deduplicatedRealTrayOutModels.size()) {
+                    deduplicatedRealTrayOutModels[index] = modelName;
+                    hasDeduplicatedRealTrayOut = true;
+                }
+            } else if (!tray.isRealTray && tray.statusStr == QStringLiteral("空托盘搬入")) {
+                const int index = tray.slotNo - 4;
+                if (index >= 0 && index < deduplicatedEmptyTrayInModels.size()) {
+                    deduplicatedEmptyTrayInModels[index] = modelName;
+                    hasDeduplicatedEmptyTrayIn = true;
+                }
             }
         }
         if (hasDeduplicatedRealTrayOut) {
             appendRealTrayOutToInTransit(deduplicatedRealTrayOutModels);
+        }
+        if (hasDeduplicatedEmptyTrayIn) {
+            appendEmptyTrayReturnToInTransit(deduplicatedEmptyTrayInModels);
         }
     }
 
@@ -13035,6 +12885,7 @@ void tcpClient::updateServerConnectionStatus(bool connected)
  */
 bool tcpClient::processSingleJsonObject(const QString &jsonString, bool saveToTable, bool fromEdSoftware)
 {
+    Q_UNUSED(fromEdSoftware);
     QJsonParseError error;
     QJsonDocument doc = QJsonDocument::fromJson(jsonString.toUtf8(), &error);
     
@@ -13169,11 +13020,6 @@ bool tcpClient::processSingleJsonObject(const QString &jsonString, bool saveToTa
         }
     }
     
-    // ED「空托盘搬出」→ 右侧「空托盘返回」（对齐原空滑槽搬出写入，满则挤出）
-    if (fromEdSoftware && status == QStringLiteral("空托盘搬出") && !modelName.isEmpty()) {
-        handleEdEmptyTrayReturnForInTransit(modelName, slotNumber);
-    }
-
     // 根据状态处理可视化界面
     if (status == "实托盘搬入") {
         handleRealTrayIn(modelName, slotNumber);

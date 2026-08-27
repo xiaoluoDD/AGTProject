@@ -281,6 +281,7 @@ private:
     void appendProductionInstructionInTransitRow(QTableWidget *table, const QStringList &vehicles,
                                                  bool isPlcSide); ///< 上路途区追加一行（未满往下写，满则挤掉第1行）
     void appendRealTrayOutToInTransit(const QStringList &vehicles); ///< 左侧「实托盘搬出」表写入
+    void appendEmptyTrayReturnToInTransit(const QStringList &vehicles); ///< 右侧「空托盘返回」由PLC空托盘搬入写入
     void clearProductionInstructionServerRow(int row); ///< 清空生产指示指定工作行
     void clearProductionInstructionPlcWorkRow(int row); ///< 清空PLC指定工作行及对比状态
     void saveProductionInstructionServerRowToHistory(int row); ///< 保存单行生产指示到历史
@@ -416,7 +417,6 @@ private:
     int findCompleteJsonObject(const QByteArray &buffer); ///< 查找缓冲区中第一个完整的JSON对象
     void processServerJsonData(const QByteArray &data, bool saveToTable = true, bool fromEdSoftware = false); ///< 处理服务端/ED JSON数据
     bool processSingleJsonObject(const QString &jsonString, bool saveToTable = true, bool fromEdSoftware = false); ///< 处理单个JSON对象
-    void handleEdEmptyTrayReturnForInTransit(const QString &modelName, int slotNumber); ///< ED「空托盘搬出」写入空托盘返回（对齐原空滑槽搬出：按slot填列，新批次推进，满则挤出）
     bool processProductionDataJson(const QJsonObject &obj, bool saveToTable = true); ///< 处理生产数据上报JSON
     bool processVehiclePartsJson(const QJsonObject &obj); ///< 服务端整包同步车型绑定（vehicle_parts）
     bool processAssemblyPlanJson(const QJsonObject &obj); ///< 服务端 assembly_plan：更新当前托数
@@ -669,8 +669,6 @@ private:
 
     // 空托盘批次处理相关
     int m_emptyTrayBatchCount;    ///< 当前批次已搬出的车型数量（0-3），0表示新批次开始
-    int m_edEmptyReturnBatchCount; ///< 空托盘返回当前批次已写入数量（0-3），0表示下一条需先推进新行
-    int m_edEmptyReturnCurrentRow; ///< 空托盘返回当前批次写入行（上路途表行号）
     QTimer *m_realEntranceLongPressTimer;  ///< 实滑槽入口标签长按3秒定时器
     QTimer *m_emptyEntranceLongPressTimer; ///< 空滑槽入口标签长按3秒定时器
 
