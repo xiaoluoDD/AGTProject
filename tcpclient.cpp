@@ -8201,6 +8201,7 @@ void tcpClient::createDatabaseTables()
     } else {
         qWarning() << "统计信息表创建失败:" << query.lastError().text();
     }
+    query.exec("CREATE TABLE IF NOT EXISTS project_group_manual_counts (shift_key VARCHAR(64), model_name VARCHAR(255), status VARCHAR(32), count_value INT NOT NULL, update_time VARCHAR(32), PRIMARY KEY(shift_key, model_name, status))");
     initActualStatisticsTimeConfig();
     
     // 初始化班次记录表
@@ -10772,6 +10773,12 @@ bool tcpClient::eventFilter(QObject *obj, QEvent *event)
     if (event->type() == QEvent::MouseButtonDblClick) {
         QMouseEvent *mouseEvent = static_cast<QMouseEvent*>(event);
         if (mouseEvent->button() == Qt::LeftButton) {
+            if (QLabel *card = qobject_cast<QLabel *>(obj)) {
+                if (card->property("projectGroupStatus").isValid()) {
+                    onProjectGroupCardDoubleClicked(card);
+                    return true;
+                }
+            }
             if (obj == statisticsTableWidget || (statisticsTableWidget && obj == statisticsTableWidget->viewport())) {
                 QPoint pos = (obj == statisticsTableWidget) ? mouseEvent->pos() : statisticsTableWidget->viewport()->mapTo(statisticsTableWidget, mouseEvent->pos());
                 QTableWidgetItem* item = statisticsTableWidget->itemAt(pos);
@@ -17177,6 +17184,7 @@ void tcpClient::rebuildProjectGroupCards(QGridLayout *layout, const QList<QPair<
                                         .arg(items.at(i).first)
                                         .arg(items.at(i).second)
                                         .arg(unit));
+            existing.at(i)->setProperty("projectGroupStatus", unit == QStringLiteral("台") ? QStringLiteral("实托盘搬出") : QStringLiteral("空托盘搬入"));
         }
         return;
     }
@@ -17195,6 +17203,8 @@ void tcpClient::rebuildProjectGroupCards(QGridLayout *layout, const QList<QPair<
         card->setAlignment(Qt::AlignCenter);
         card->setWordWrap(true);
         card->setProperty("modelName", pair.first);
+        card->setProperty("projectGroupStatus", unit == QStringLiteral("台") ? QStringLiteral("实托盘搬出") : QStringLiteral("空托盘搬入"));
+        card->installEventFilter(this);
         card->setText(QStringLiteral("%1\n%2%3").arg(pair.first).arg(pair.second).arg(unit));
         card->setMinimumHeight(88);
         card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -17319,6 +17329,18 @@ void tcpClient::updateProjectGroupStatistics()
         }
     }
 
+    const QString shiftKey = shiftStartTime.date().toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral("_") + displayShift;
+    query.prepare("SELECT model_name,status,count_value FROM project_group_manual_counts WHERE shift_key=?");
+    query.addBindValue(shiftKey);
+    if (query.exec()) {
+        while (query.next()) {
+            const QString model = query.value(0).toString().trimmed();
+            const QString status = query.value(1).toString();
+            if (status == QStringLiteral("实托盘搬出")) realOutCount[model] = query.value(2).toInt();
+            else if (status == QStringLiteral("空托盘搬入")) emptyInCount[model] = query.value(2).toInt();
+        }
+    }
+
     QList<QString> modelNames = realOutCount.keys();
     std::sort(modelNames.begin(), modelNames.end());
 
@@ -17335,6 +17357,29 @@ void tcpClient::updateProjectGroupStatistics()
     rebuildProjectGroupCards(projectGroupEmptyInCardsLayout, emptyInItems, QStringLiteral("个"));
 
     qDebug() << QString("各车型搬运数据已更新，共%1个车型").arg(modelNames.size());
+}
+
+void tcpClient::onProjectGroupCardDoubleClicked(QLabel *card)
+{
+    if (!card || !showPasswordDialog(QStringLiteral("密码验证"), QStringLiteral("请输入密码以修改车型搬运数量："))) return;
+    const QString model = card->property("modelName").toString();
+    const QString status = card->property("projectGroupStatus").toString();
+    if (model.isEmpty() || status.isEmpty()) return;
+    bool ok = false;
+    const int current = card->text().split('\n').value(1).remove(QRegularExpression("[^0-9-]")).toInt();
+    const int value = QInputDialog::getInt(this, QStringLiteral("修改车型搬运数量"),
+                                           QStringLiteral("请输入 %1（%2）的数量：").arg(model, status), current, 0, 999999, 1, &ok);
+    if (!ok) return;
+    QDateTime now = QDateTime::currentDateTime();
+    const QString shift = getCurrentShift();
+    QDate date = now.date();
+    if (shift == QStringLiteral("夜班") && now.time() < QTime(7,15)) date = date.addDays(-1);
+    const QString shiftKey = date.toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral("_") + shift;
+    QSqlQuery query;
+    query.prepare("INSERT INTO project_group_manual_counts(shift_key,model_name,status,count_value,update_time) VALUES(?,?,?,?,?) ON DUPLICATE KEY UPDATE count_value=VALUES(count_value),update_time=VALUES(update_time)");
+    query.addBindValue(shiftKey); query.addBindValue(model); query.addBindValue(status); query.addBindValue(value); query.addBindValue(now.toString("yyyy-MM-dd HH:mm:ss"));
+    if (!query.exec()) { QMessageBox::warning(this, QStringLiteral("保存失败"), query.lastError().text()); return; }
+    updateProjectGroupStatistics();
 }
 
 /**
@@ -17459,6 +17504,11 @@ void tcpClient::clearProjectGroupSideCounts(const QString &status, const QString
         }
         deleted = delQuery.numRowsAffected();
     }
+    QSqlQuery delOverride(db);
+    delOverride.prepare(QStringLiteral("DELETE FROM project_group_manual_counts WHERE shift_key=? AND status=?"));
+    delOverride.addBindValue(shiftStartTime.date().toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral("_") + displayShift);
+    delOverride.addBindValue(status);
+    delOverride.exec();
 
     // 若清空的是当前班次，同步清空对应当前班次表 UI
     if (m_projectGroupDisplayShift == QStringLiteral("current")) {

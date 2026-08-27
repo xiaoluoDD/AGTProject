@@ -129,6 +129,7 @@ private slots:
     void updateProjectGroupStatistics(); ///< 刷新各车型搬运数据（实托盘搬出 / 空托盘搬入）卡片
     void rebuildProjectGroupCards(QGridLayout *layout, const QList<QPair<QString, int>> &items, const QString &unit); ///< 更新绿色卡片（同结构则改文字，否则重建）
     void clearProjectGroupSideCounts(const QString &status, const QString &sideTitle); ///< 清空各车型搬运一侧数量（删库+刷卡片）
+    void onProjectGroupCardDoubleClicked(QLabel *card);
     void loadVehicleModelsToAssemblyIndicator(); ///< 加载绑定车型到总成指示表
     void onOvertimeTimeButtonClicked(); ///< 加班时间选择按钮点击处理
     void addOvertimeColumns(double hours); ///< 添加加班时间列到总成指示表（插在合计列之前）
