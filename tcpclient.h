@@ -232,6 +232,7 @@ private slots:
 
     // 统计信息双击编辑槽函数
     void onPlannedCountLabelDoubleClicked();   ///< 第一节便次标签双击处理
+    void onStatisticsPlanCellDoubleClicked(int row); ///< 统计表计划便次单元格双击处理
     void onActualCountLabelDoubleClicked();    ///< 第二节便次标签双击处理
     void onDelayedCountLabelDoubleClicked();   ///< 第三节便次标签双击处理
     void onSection4CountLabelDoubleClicked();  ///< 第四节便次标签双击处理
@@ -600,6 +601,17 @@ private:
     QTime m_nightShiftEnd;        ///< 夜班结束时间
     bool m_shiftConfigLoaded;     ///< 班次设置是否已加载
 
+    // 实际便次独立时间配置：0-第一节，1-第二节，2-吃饭，3-第三节，4-第四节，5-加班
+    QVector<QPair<QTime,QTime>> m_actualDayTimes;
+    QVector<QPair<QTime,QTime>> m_actualNightTimes;
+    void initActualStatisticsTimeConfig();
+    void loadActualStatisticsTimeConfig();
+    void saveActualStatisticsTimeConfig();
+    void onStatisticsActualHeaderDoubleClicked(int logicalIndex);
+    int getActualStatisticsSectionByTime(const QTime &time, const QString &shift) const;
+    static bool isTimeInRange(const QTime &time, const QTime &start, const QTime &end);
+    QPair<QTime,QTime> actualTimeRange(int row, const QString &shift) const;
+
     // 统计信息：单一表格（项目 | 计划便次 | 实际便次 | 差异），行：第一节便次、第二节便次、吃饭时间、第三节便次、第四节便次、加班时间、总数便次
     QTableWidget* statisticsTableWidget; ///< 统计信息表格
     QLabel* plannedCountLabel;    ///< 保留用于兼容（可为null）
@@ -622,9 +634,12 @@ private:
     bool hasReachedStatisticsRow(int rowIndex); ///< 当前时间是否已到达统计表某行对应时段（未到则显示空）
     int m_planTotal;              ///< 计划便次（用于右侧表格及差异计算）
     int m_plannedCount;           ///< 第一节便次计划值
+    int m_plannedSection2Count;   ///< 第二节便次计划值
+    int m_plannedMealCount;       ///< 吃饭时间计划便次
     int m_actualCount;             ///< 第二节便次（保留兼容，总数=四节实际便次之和）
     int m_delayedCount;            ///< 第三节便次
     int m_section4Count;           ///< 第四节便次
+    int m_plannedOvertimeCount;    ///< 加班计划便次
     int m_section1ActualCount;     ///< 第一节便次实际次数（实托盘搬出时按时间累加）
     int m_section2ActualCount;     ///< 第二节便次实际次数
     int m_section3ActualCount;     ///< 第三节便次实际次数

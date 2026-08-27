@@ -518,9 +518,12 @@ tcpClient::tcpClient(QWidget *parent)
     , m_enableExceptionPopup(false)
     , m_allowProductionInstructionDoubleClickEdit(false)
     , m_plannedCount(100)
+    , m_plannedSection2Count(0)
+    , m_plannedMealCount(0)
     , m_actualCount(89)
     , m_delayedCount(0)
     , m_section4Count(0)
+    , m_plannedOvertimeCount(0)
     , m_totalCount(0)
     , m_currentDisplayShift("current")
     , m_projectGroupDisplayShift("current")
@@ -940,8 +943,10 @@ void tcpClient::setupUI()
     statisticsTableWidget->setRowCount(6);
     statisticsTableWidget->setHorizontalHeaderLabels(QStringList() << "" << "计划便次" << "实际便次" << "差异");
     for (int c = 0; c < 4; ++c) {
-        statisticsTableWidget->horizontalHeader()->setSectionResizeMode(c, QHeaderView::Stretch);
+    statisticsTableWidget->horizontalHeader()->setSectionResizeMode(c, QHeaderView::Stretch);
     }
+    connect(statisticsTableWidget->horizontalHeader(), &QHeaderView::sectionDoubleClicked,
+            this, &tcpClient::onStatisticsActualHeaderDoubleClicked);
     statisticsTableWidget->verticalHeader()->setVisible(false);
     statisticsTableWidget->verticalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     statisticsTableWidget->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -971,6 +976,8 @@ void tcpClient::setupUI()
     totalCountLabel = nullptr;
     m_planTotal = m_plannedCount;
     statisticsTableWidget->installEventFilter(this);
+    // 单元格区域实际由 viewport 接收鼠标事件，必须同时安装过滤器。
+    statisticsTableWidget->viewport()->installEventFilter(this);
     statisticsMainLayout->addWidget(statisticsTableWidget, 1);
 
     shiftDisplayButton = new QPushButton(statisticsGroupBox);
@@ -8194,6 +8201,7 @@ void tcpClient::createDatabaseTables()
     } else {
         qWarning() << "统计信息表创建失败:" << query.lastError().text();
     }
+    initActualStatisticsTimeConfig();
     
     // 初始化班次记录表
     initShiftTable();
@@ -10769,13 +10777,10 @@ bool tcpClient::eventFilter(QObject *obj, QEvent *event)
                 QTableWidgetItem* item = statisticsTableWidget->itemAt(pos);
                 if (item) {
                     int row = item->row();
-                    if (row == 0) onPlannedCountLabelDoubleClicked();
-                    else if (row == 1) onActualCountLabelDoubleClicked();
-                    else if (row == 3) onDelayedCountLabelDoubleClicked();
-                    else if (row == 4) onSection4CountLabelDoubleClicked();
-                    else if (row == 6) onTotalCountLabelDoubleClicked();
-                    // row 2 吃饭时间、row 5 加班时间 暂不编辑
-                    if (row <= 6) return true;
+                    if (item->column() == 1) {
+                        onStatisticsPlanCellDoubleClicked(row);
+                        return true;
+                    }
                 }
             }
             
@@ -10885,6 +10890,40 @@ void tcpClient::clearAllEmptyTrayVisualizationSlots()
 /**
  * @brief 第一节便次标签双击处理
  */
+void tcpClient::onStatisticsPlanCellDoubleClicked(int row)
+{
+    if (row < 0 || row > 5) return;
+    if (!showPasswordDialog(QStringLiteral("密码验证"), QStringLiteral("请输入密码以编辑计划便次:"))) return;
+    int current = 0;
+    QString title;
+    switch (row) {
+    case 0: current = m_plannedCount; title = QStringLiteral("第一节便次"); break;
+    case 1: current = m_plannedSection2Count; title = QStringLiteral("第二节便次"); break;
+    case 2: current = m_plannedMealCount; title = QStringLiteral("吃饭时间"); break;
+    case 3: current = m_delayedCount; title = QStringLiteral("第三节便次"); break;
+    case 4: current = m_section4Count; title = QStringLiteral("第四节便次"); break;
+    case 5: current = m_plannedOvertimeCount; title = QStringLiteral("加班便次"); break;
+    default: return;
+    }
+    bool ok = false;
+    const int value = QInputDialog::getInt(this, QStringLiteral("编辑计划便次"),
+                                           QStringLiteral("请输入%1计划便次:").arg(title),
+                                           current, 0, 999999, 1, &ok);
+    if (!ok) return;
+    switch (row) {
+    case 0: m_plannedCount = value; m_planTotal = value; break;
+    case 1: m_plannedSection2Count = value; break;
+    case 2: m_plannedMealCount = value; break;
+    case 3: m_delayedCount = value; break;
+    case 4: m_section4Count = value; break;
+    case 5: m_plannedOvertimeCount = value; break;
+    default: break;
+    }
+    updateStatisticsTableDisplay();
+    saveStatisticsInfo();
+    appendToLog(QStringLiteral("%1计划便次已更新为：%2便").arg(title).arg(value), false);
+}
+
 void tcpClient::onPlannedCountLabelDoubleClicked()
 {
     if (!showPasswordDialog("密码验证", "请输入密码以编辑第一节便次:")) {
@@ -11000,7 +11039,11 @@ void tcpClient::updateTotalCountDisplay()
  */
 QString tcpClient::getStatisticsRowTimeRange(int rowIndex) const
 {
-    if (!assemblyIndicatorTable || rowIndex < 0 || rowIndex > 5) return QString();
+    if (rowIndex < 0 || rowIndex > 5) return QString();
+    const auto range = actualTimeRange(rowIndex, getCurrentShift());
+    if (range.first.isValid() && range.second.isValid())
+        return range.first.toString("HH:mm") + "-" + range.second.toString("HH:mm");
+    if (!assemblyIndicatorTable) return QString();
     TwoLevelHeaderView* header = dynamic_cast<TwoLevelHeaderView*>(assemblyIndicatorTable->horizontalHeader());
     if (!header) return QString();
     auto firstLine = [header](int col) -> QString {
@@ -11445,6 +11488,11 @@ bool tcpClient::hasReachedStatisticsRow(int rowIndex)
     if (m_currentDisplayShift == "previous") return true; // 查看前班次时显示全部（班次已结束）
     QTime t = QTime::currentTime();
     QString shift = getCurrentShift();
+    const auto range = actualTimeRange(rowIndex, shift);
+    if (range.first.isValid() && range.second.isValid()) {
+        if (isTimeInRange(t, range.first, range.second)) return true;
+        return range.first < range.second ? t >= range.second : (t >= range.second && t < range.first);
+    }
     switch (rowIndex) {
     case 0: // 第一节：7:30(白) / 17:15(夜)
         return (shift == "白班" && t >= QTime(7, 30)) || (shift == "夜班" && (t >= QTime(17, 15) || t < QTime(3, 0)));
@@ -11476,12 +11524,12 @@ void tcpClient::updateStatisticsTableDisplay()
         if (QTableWidgetItem* item = statisticsTableWidget->item(r, 0))
             item->setText(rowNames[r]);
     }
-    // 计划便次列（第1列）：分钟数/12 四舍五入；吃饭为空；无加班时加班为空
-    const int planSeg1 = getPlanCountBySectionMinutes(0);
-    const int planSeg2 = getPlanCountBySectionMinutes(1);
-    const int planSeg3 = getPlanCountBySectionMinutes(3);
-    const int planSeg4 = getPlanCountBySectionMinutes(4);
-    const int planOvertime = getPlanCountBySectionMinutes(5);
+    // 计划便次列直接使用可编辑、持久化的统计值，不再从总成指示表时间计算。
+    const int planSeg1 = m_plannedCount;
+    const int planSeg2 = m_plannedSection2Count;
+    const int planSeg3 = m_delayedCount;
+    const int planSeg4 = m_section4Count;
+    const int planOvertime = m_plannedOvertimeCount;
     int mealActual = (m_currentDisplayShift == "current") ? m_mealActualCount : m_displayedMealActualCount;
     int overtimeActual = (m_currentDisplayShift == "current") ? m_overtimeActualCount : m_displayedOvertimeActualCount;
     int s1 = (m_currentDisplayShift == "current") ? m_section1ActualCount : m_displayedSection1ActualCount;
@@ -11499,14 +11547,13 @@ void tcpClient::updateStatisticsTableDisplay()
         if (statisticsTableWidget->item(row, 3))
             statisticsTableWidget->item(row, 3)->setText(hasReachedStatisticsRow(row) ? text : "");
     };
-    setPlan(0, QString::number(planSeg1));
-    setPlan(1, QString::number(planSeg2));
-    setPlan(2, "");
-    setPlan(3, QString::number(planSeg3));
-    setPlan(4, QString::number(planSeg4));
-    setPlan(5, planOvertime > 0 ? QString::number(planOvertime) : "");
-    // 同步第一节计划（兼容旧成员/上报字段命名）
-    m_plannedCount = planSeg1;
+    auto planText = [](int value) { return value == 0 ? QString() : QString::number(value); };
+    setPlan(0, planText(planSeg1));
+    setPlan(1, planText(planSeg2));
+    setPlan(2, planText(m_plannedMealCount));
+    setPlan(3, planText(planSeg3));
+    setPlan(4, planText(planSeg4));
+    setPlan(5, planText(planOvertime));
     m_planTotal = planSeg1;
     // 实际便次列（第2列）：未到时间不显示；按各便次独立值显示
     setActualIfReached(0, QString::number(s1));
@@ -11518,10 +11565,10 @@ void tcpClient::updateStatisticsTableDisplay()
     // 差异列（第3列）：未到时间不显示
     setDiffIfReached(0, QString::number(s1 - planSeg1));
     setDiffIfReached(1, QString::number(s2 - planSeg2));
-    setDiffIfReached(2, "");
+    setDiffIfReached(2, m_plannedMealCount == 0 ? QString() : QString::number(mealActual - m_plannedMealCount));
     setDiffIfReached(3, QString::number(s3 - planSeg3));
     setDiffIfReached(4, QString::number(s4 - planSeg4));
-    setDiffIfReached(5, planOvertime > 0 ? QString::number(overtimeActual - planOvertime) : "");
+    setDiffIfReached(5, planOvertime == 0 ? QString() : QString::number(overtimeActual - planOvertime));
 }
 
 /**
@@ -15287,9 +15334,12 @@ void tcpClient::saveStatisticsInfo()
 
     // 兼容旧库的汇总字段
     saveOne(QStringLiteral("planned_count"), m_plannedCount, QStringLiteral("保存第一节便次失败: "));
+    saveOne(QStringLiteral("planned_section2"), m_plannedSection2Count, QStringLiteral("保存第二节计划便次失败: "));
+    saveOne(QStringLiteral("planned_meal"), m_plannedMealCount, QStringLiteral("保存吃饭计划便次失败: "));
     saveOne(QStringLiteral("actual_count"), m_actualCount, QStringLiteral("保存实际便次汇总失败: "));
     saveOne(QStringLiteral("delayed_count"), m_delayedCount, QStringLiteral("保存第三节便次失败: "));
     saveOne(QStringLiteral("section4_count"), m_section4Count, QStringLiteral("保存第四节便次失败: "));
+    saveOne(QStringLiteral("planned_overtime"), m_plannedOvertimeCount, QStringLiteral("保存加班计划便次失败: "));
     saveOne(QStringLiteral("total_count"), m_totalCount, QStringLiteral("保存总数便次失败: "));
 
     // 分节实际便次（重启后恢复用）
@@ -15301,6 +15351,67 @@ void tcpClient::saveStatisticsInfo()
     saveOne(QStringLiteral("overtime_actual"), m_overtimeActualCount, QStringLiteral("保存加班实际便次失败: "));
 
     qDebug() << "统计信息已保存到数据库";
+}
+
+bool tcpClient::isTimeInRange(const QTime &time, const QTime &start, const QTime &end)
+{
+    if (!start.isValid() || !end.isValid() || start == end) return false;
+    return start < end ? (time >= start && time < end) : (time >= start || time < end);
+}
+
+QPair<QTime,QTime> tcpClient::actualTimeRange(int row, const QString &shift) const
+{
+    const auto &v = (shift == QStringLiteral("夜班")) ? m_actualNightTimes : m_actualDayTimes;
+    return (row >= 0 && row < v.size()) ? v.at(row) : qMakePair(QTime(), QTime());
+}
+
+int tcpClient::getActualStatisticsSectionByTime(const QTime &time, const QString &shift) const
+{
+    const auto &v = (shift == QStringLiteral("夜班")) ? m_actualNightTimes : m_actualDayTimes;
+    for (int i = 0; i < v.size() && i < 6; ++i)
+        if (isTimeInRange(time, v[i].first, v[i].second)) return i == 2 ? 0 : (i < 2 ? i + 1 : i);
+    return -1;
+}
+
+void tcpClient::initActualStatisticsTimeConfig()
+{
+    if (m_actualDayTimes.size() == 6) return;
+    m_actualDayTimes = QVector<QPair<QTime,QTime>>() << qMakePair(QTime(7,30),QTime(9,40)) << qMakePair(QTime(9,40),QTime(11,30)) << qMakePair(QTime(11,30),QTime(12,15)) << qMakePair(QTime(12,15),QTime(14,25)) << qMakePair(QTime(14,25),QTime(16,15)) << qMakePair(QTime(16,15),QTime(18,0));
+    m_actualNightTimes = QVector<QPair<QTime,QTime>>() << qMakePair(QTime(17,15),QTime(19,25)) << qMakePair(QTime(19,25),QTime(21,15)) << qMakePair(QTime(21,15),QTime(22,0)) << qMakePair(QTime(22,0),QTime(0,15)) << qMakePair(QTime(0,15),QTime(2,15)) << qMakePair(QTime(2,15),QTime(5,0));
+    QSqlQuery q;
+    q.exec("CREATE TABLE IF NOT EXISTS actual_statistics_time_config (shift_type VARCHAR(20), slot_index INT, start_time VARCHAR(8), end_time VARCHAR(8), PRIMARY KEY(shift_type,slot_index))");
+    bool has = false;
+    if (q.exec("SELECT COUNT(*) FROM actual_statistics_time_config") && q.next()) has = q.value(0).toInt() >= 12;
+    if (has) loadActualStatisticsTimeConfig(); else saveActualStatisticsTimeConfig();
+}
+
+void tcpClient::loadActualStatisticsTimeConfig()
+{
+    QSqlQuery q("SELECT shift_type,slot_index,start_time,end_time FROM actual_statistics_time_config");
+    while (q.next()) {
+        auto &v = (q.value(0).toString() == QStringLiteral("夜班")) ? m_actualNightTimes : m_actualDayTimes;
+        int i = q.value(1).toInt(); if (i < 0 || i >= 6) continue;
+        QTime s = QTime::fromString(q.value(2).toString(), "HH:mm"), e = QTime::fromString(q.value(3).toString(), "HH:mm");
+        if (s.isValid() && e.isValid()) v[i] = qMakePair(s,e);
+    }
+}
+
+void tcpClient::saveActualStatisticsTimeConfig()
+{
+    QSqlQuery q; q.prepare("INSERT INTO actual_statistics_time_config(shift_type,slot_index,start_time,end_time) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE start_time=VALUES(start_time),end_time=VALUES(end_time)");
+    for (const auto &entry : {qMakePair(QStringLiteral("白班"), m_actualDayTimes), qMakePair(QStringLiteral("夜班"), m_actualNightTimes)})
+        for (int i=0;i<entry.second.size();++i) { q.bindValue(0,entry.first); q.bindValue(1,i); q.bindValue(2,entry.second[i].first.toString("HH:mm")); q.bindValue(3,entry.second[i].second.toString("HH:mm")); q.exec(); }
+}
+
+void tcpClient::onStatisticsActualHeaderDoubleClicked(int logicalIndex)
+{
+    if (logicalIndex != 2) return;
+    QDialog dlg(this); dlg.setWindowTitle(QStringLiteral("实际便次时间设置"));
+    QVBoxLayout *layout = new QVBoxLayout(&dlg); QComboBox *shift = new QComboBox(&dlg); shift->addItems({QStringLiteral("白班"),QStringLiteral("夜班")}); layout->addWidget(shift);
+    const QStringList names = {QStringLiteral("第一节"),QStringLiteral("第二节"),QStringLiteral("吃饭时间"),QStringLiteral("第三节"),QStringLiteral("第四节"),QStringLiteral("加班时间")};
+    QVector<QTimeEdit*> edits; for (int i=0;i<6;++i) { auto *row=new QHBoxLayout; row->addWidget(new QLabel(names[i],&dlg)); auto *s=new QTimeEdit(&dlg),*e=new QTimeEdit(&dlg); s->setDisplayFormat("HH:mm"); e->setDisplayFormat("HH:mm"); row->addWidget(s); row->addWidget(new QLabel("-",&dlg)); row->addWidget(e); layout->addLayout(row); edits<<s<<e; }
+    auto load=[&](){ const auto &v=(shift->currentText()==QStringLiteral("夜班"))?m_actualNightTimes:m_actualDayTimes; for(int i=0;i<6;++i){edits[2*i]->setTime(v[i].first);edits[2*i+1]->setTime(v[i].second);} }; load(); connect(shift,&QComboBox::currentTextChanged,this,[&](const QString&){load();});
+    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel,&dlg); layout->addWidget(buttons); connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject); connect(buttons,&QDialogButtonBox::accepted,&dlg,[&](){ auto &v=(shift->currentText()==QStringLiteral("夜班"))?m_actualNightTimes:m_actualDayTimes; for(int i=0;i<6;++i)v[i]=qMakePair(edits[2*i]->time(),edits[2*i+1]->time()); for(int i=0;i<6;++i)for(int j=i+1;j<6;++j)if(v[i].first!=v[i].second&&v[j].first!=v[j].second&&(isTimeInRange(v[i].first,v[j].first,v[j].second)||isTimeInRange(v[j].first,v[i].first,v[i].second))) {QMessageBox::warning(&dlg,"时间冲突","时间范围不能重叠");return;} saveActualStatisticsTimeConfig(); updateStatisticsTableDisplay(); dlg.accept(); }); dlg.exec();
 }
 
 /**
@@ -15341,6 +15452,12 @@ void tcpClient::loadStatisticsInfo()
             if (m_currentDisplayShift == "current" && plannedCountLabel) {
                 plannedCountLabel->setText(QString("第一节便次：%1便").arg(m_plannedCount));
             }
+        } else if (statType == "planned_section2") {
+            m_plannedSection2Count = countValue;
+        } else if (statType == "planned_overtime") {
+            m_plannedOvertimeCount = countValue;
+        } else if (statType == "planned_meal") {
+            m_plannedMealCount = countValue;
         } else if (statType == "actual_count") {
             legacyActualCount = countValue;
             m_actualCount = countValue;
@@ -20125,6 +20242,7 @@ void tcpClient::incrementStatisticsActualByOnePlcInstruction()
 {
     const QTime currentTime = QTime::currentTime();
     const QString currentShift = getCurrentShift();
+    const int configuredSection = getActualStatisticsSectionByTime(currentTime, currentShift);
     // 吃饭时段：收到指令计入吃饭实际便次
     const bool inMealPeriod =
         (currentShift == QStringLiteral("白班") && currentTime >= QTime(11, 30) && currentTime < QTime(12, 15))
@@ -20151,8 +20269,7 @@ void tcpClient::incrementStatisticsActualByOnePlcInstruction()
         return;
     }
 
-    const int col = getColumnForCurrentTime();
-    int section = getSectionFromTimeColumn(col);
+    int section = configuredSection;
     // 段间休息会回退到前一时段列（计入前一节）；吃饭列则计入吃饭
     if (section == 0) {
         m_mealActualCount++;
