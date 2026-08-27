@@ -33,6 +33,7 @@ class DataProcessWorker;
 #include <QHeaderView>
 #include <QPainter>
 #include <QSet>
+#include <QPair>
 
 // 前向声明
 class QTableWidgetItem;
