@@ -7261,27 +7261,11 @@ void tcpClient::processHexData(const QByteArray &data, bool ackAlreadySent)
         }
     }
 
-    // 实托盘搬出 → 左侧「实托盘搬出」上路途表；空托盘搬入仅做工作区对比（右侧「空托盘返回」由 ED「空托盘搬出」写入）
-    QStringList realTrayOutBatchModels;
+    // 空托盘搬入仅做工作区对比（右侧「空托盘返回」由 ED「空托盘搬出」写入）
     QStringList emptyTrayInBatchModels;
-    bool hasRealTrayOut = false;
     bool allEmptyTrayMoveIn = true;
-    realTrayOutBatchModels.reserve(3);
     emptyTrayInBatchModels.reserve(3);
     for (int i = 0; i < 3; ++i) {
-        const unsigned char realStatus = static_cast<unsigned char>(data.at(4 + i));
-        QString realName;
-        if (realStatus == 0x02 && data.size() >= 20) {
-            const unsigned char byteLow = static_cast<unsigned char>(data.at(14 + i * 2));
-            const unsigned char byteHigh = static_cast<unsigned char>(data.at(15 + i * 2));
-            const unsigned int modelCode = (static_cast<unsigned int>(byteHigh) << 8) | byteLow;
-            realName = resolveVehicleNameByModelCode(modelCode);
-            if (!realName.isEmpty()) {
-                hasRealTrayOut = true;
-            }
-        }
-        realTrayOutBatchModels.append(realName);
-
         const unsigned char emptyStatus = static_cast<unsigned char>(data.at(7 + i));
         QString emptyName;
         if (emptyStatus != 0x01 || data.size() < 22 + i * 2) {
@@ -7296,9 +7280,6 @@ void tcpClient::processHexData(const QByteArray &data, bool ackAlreadySent)
             }
         }
         emptyTrayInBatchModels.append(emptyName);
-    }
-    if (hasRealTrayOut) {
-        appendRealTrayOutToInTransit(realTrayOutBatchModels);
     }
     if (allEmptyTrayMoveIn && emptyTrayInBatchModels.size() == 3
         && !emptyTrayInBatchModels[0].isEmpty() && !emptyTrayInBatchModels[1].isEmpty()
@@ -7325,6 +7306,30 @@ void tcpClient::processHexData(const QByteArray &data, bool ackAlreadySent)
 
         if (shouldProcess) {
             processedTrays.append(tray);
+        }
+    }
+
+    // 实托盘搬出上路途表必须在 5 秒防重复之后追加，避免 PLC 重发报文造成重复行。
+    if (!processedTrays.isEmpty()) {
+        QStringList deduplicatedRealTrayOutModels(3, QString());
+        bool hasDeduplicatedRealTrayOut = false;
+        for (const TrayInfo &tray : processedTrays) {
+            if (!tray.isRealTray || tray.statusStr != QStringLiteral("实托盘搬出")
+                || tray.modelCode == 0) {
+                continue;
+            }
+            const QString modelName = resolveVehicleNameByModelCode(tray.modelCode);
+            if (modelName.isEmpty()) {
+                continue;
+            }
+            const int index = tray.slotNo - 1;
+            if (index >= 0 && index < deduplicatedRealTrayOutModels.size()) {
+                deduplicatedRealTrayOutModels[index] = modelName;
+                hasDeduplicatedRealTrayOut = true;
+            }
+        }
+        if (hasDeduplicatedRealTrayOut) {
+            appendRealTrayOutToInTransit(deduplicatedRealTrayOutModels);
         }
     }
 
