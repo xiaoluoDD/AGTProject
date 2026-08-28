@@ -11,6 +11,7 @@
 #include <QTextStream>
 #include <QStringConverter>
 #include <QTableWidgetItem>
+#include <QListWidget>
 #include <QSet>
 #include <QHash>
 #include <algorithm>
@@ -41,6 +42,7 @@
 #include <QHBoxLayout>
 #include <QGridLayout>
 #include <QPushButton>
+#include <QDialogButtonBox>
 #include <QGroupBox>
 #include <QLineEdit>
 #include <QLabel>
@@ -553,7 +555,6 @@ tcpClient::tcpClient(QWidget *parent)
     , m_productionInstructionServerTable(nullptr)
     , m_productionInstructionPlcTable(nullptr)
     , m_productionInstructionErrorTable(nullptr)
-    , m_productionInstructionPlcSaveToHistoryButton(nullptr)
     , m_productionInstructionHistoryRecordDialog(nullptr)
     , m_productionInstructionHistoryTypeCombo(nullptr)
     , m_productionInstructionHistoryDateModeCombo(nullptr)
@@ -565,6 +566,11 @@ tcpClient::tcpClient(QWidget *parent)
     , checkBoxProductionInstructionDoubleClickEdit(nullptr)
     , m_enableExceptionPopup(false)
     , m_allowProductionInstructionDoubleClickEdit(false)
+    , m_productionInstructionPlcComparePaused(false)
+    , m_productionInstructionPlcPauseButton(nullptr)
+    , m_productionInstructionPlcExceptionButton(nullptr)
+    , m_productionInstructionPlcCompareStateLabel(nullptr)
+    , m_productionInstructionPlcExceptionRow(-1)
     , m_plannedCount(100)
     , m_plannedSection2Count(0)
     , m_plannedMealCount(0)
@@ -2368,22 +2374,36 @@ void tcpClient::setupProductionInstructionComparePage()
     QHBoxLayout *plcWorkHeader = new QHBoxLayout();
     QLabel *plcWorkLabel = new QLabel(QStringLiteral("车型对比"), plcGroup);
     plcWorkLabel->setStyleSheet(QStringLiteral("font-weight: bold;"));
+    QLabel *plcCompareStateLabel = new QLabel(QStringLiteral("状态：自动运行"), plcGroup);
+    plcCompareStateLabel->setStyleSheet(QStringLiteral("color: #2E7D32;"));
+    QPushButton *plcPauseButton = new QPushButton(QStringLiteral("暂停对比"), plcGroup);
+    QPushButton *plcExceptionButton = new QPushButton(QStringLiteral("异常处理"), plcGroup);
     QPushButton *plcWorkClearButton = new QPushButton(QStringLiteral("一键清空"), plcGroup);
+    plcPauseButton->setMinimumHeight(32);
+    plcExceptionButton->setMinimumHeight(32);
     plcWorkClearButton->setMinimumHeight(28);
+    // 异常处理窗口用于随时查看异常/暂存报文，不依赖当前是否存在活动异常行。
+    plcExceptionButton->setEnabled(true);
+    m_productionInstructionPlcPauseButton = plcPauseButton;
+    m_productionInstructionPlcExceptionButton = plcExceptionButton;
+    m_productionInstructionPlcCompareStateLabel = plcCompareStateLabel;
     plcWorkHeader->addWidget(plcWorkLabel);
+    plcWorkHeader->addWidget(plcCompareStateLabel);
     plcWorkHeader->addStretch();
     plcWorkHeader->addWidget(plcWorkClearButton);
     plcLayout->addLayout(plcWorkHeader);
-    QPushButton *plcSaveToHistoryButton = new QPushButton(QStringLiteral("保存到历史"), plcGroup);
-    plcSaveToHistoryButton->setMinimumHeight(32);
-    plcSaveToHistoryButton->setEnabled(false);
-    m_productionInstructionPlcSaveToHistoryButton = plcSaveToHistoryButton;
-    plcLayout->addWidget(plcSaveToHistoryButton);
+    QHBoxLayout *plcExceptionHeader = new QHBoxLayout();
+    plcExceptionHeader->addStretch();
+    plcExceptionHeader->addWidget(plcPauseButton);
+    plcExceptionHeader->addWidget(plcExceptionButton);
+    plcLayout->addLayout(plcExceptionHeader);
     initPlcWorkVehicleTable(&m_productionInstructionPlcTable, plcGroup);
     connect(m_productionInstructionPlcTable, &QTableWidget::cellDoubleClicked, this,
             &tcpClient::onProductionInstructionPlcCellDoubleClicked);
-    connect(plcSaveToHistoryButton, &QPushButton::clicked, this,
-            &tcpClient::onProductionInstructionPlcSaveToHistoryClicked);
+    connect(plcPauseButton, &QPushButton::clicked, this,
+            &tcpClient::onProductionInstructionPlcPauseClicked);
+    connect(plcExceptionButton, &QPushButton::clicked, this,
+            &tcpClient::onProductionInstructionPlcExceptionClicked);
     connect(plcWorkClearButton, &QPushButton::clicked, this,
             &tcpClient::onProductionInstructionPlcWorkClearClicked);
     plcLayout->addWidget(m_productionInstructionPlcTable, 1);
@@ -2706,7 +2726,9 @@ void tcpClient::adjustProductionInstructionPlcMappingsAfterServerShift(int fromS
         }
         const int mappedSeq = mapItem->text().trimmed().toInt();
         if (mappedSeq > removedSeq) {
-            mapItem->setText(QString::number(mappedSeq - 1));
+            const int adjustedMappedSeq = mappedSeq - 1;
+            mapItem->setData(kPlcMappedSeqRole, adjustedMappedSeq);
+            mapItem->setText(QString::number(adjustedMappedSeq));
         }
     }
 }
@@ -2836,6 +2858,7 @@ void tcpClient::clearProductionInstructionPlcWorkRow(int row)
     }
 
     m_productionInstructionPlcPendingCompareRows.remove(row);
+    m_productionInstructionPlcSkippedRows.remove(row);
     m_productionInstructionPlcMatchSuccessRows.remove(row);
     m_productionInstructionPlcMatchFailedRows.remove(row);
     m_productionInstructionPlcRowTimes.remove(row);
@@ -3104,7 +3127,7 @@ void tcpClient::appendEmptyTrayReturnToInTransit(const QStringList &vehicles)
     saveProductionInstructionPlcToDb();
 }
 
-void tcpClient::handleProductionInstructionCompareSuccess(int workRow)
+void tcpClient::handleProductionInstructionCompareSuccess(int workRow, int compareStatus)
 {
     if (workRow < ProductionInstructionColumn::kDataStartRow) {
         return;
@@ -3139,12 +3162,23 @@ void tcpClient::handleProductionInstructionCompareSuccess(int workRow)
     if (serverRow >= ProductionInstructionColumn::kDataStartRow) {
         saveProductionInstructionServerRowToHistory(serverRow);
     }
-    saveProductionInstructionPlcRowToHistory(workRow, 2);
+    saveProductionInstructionPlcRowToHistory(workRow, compareStatus);
     if (serverRow >= ProductionInstructionColumn::kDataStartRow) {
         shiftProductionInstructionServerRowsUp(serverRow);
         adjustProductionInstructionPlcMappingsAfterServerShift(serverRow);
     }
     shiftProductionInstructionPlcWorkRowsUp(workRow);
+
+    // “跳过当前行”只对正在处理的异常PLC报文生效。该报文一旦在后续行
+    // 对比成功，之前保留为黄色的行必须重新参与后续报文对比，不能永久跳过。
+    if (!m_productionInstructionPlcSkippedRows.isEmpty()) {
+        const int restoredCount = m_productionInstructionPlcSkippedRows.size();
+        m_productionInstructionPlcSkippedRows.clear();
+        refreshProductionInstructionPlcRowStatuses();
+        appendToLog(QStringLiteral("生产指示对比：异常报文已在后续行匹配成功，恢复%1条黄色行参与后续对比")
+                        .arg(restoredCount),
+                    false);
+    }
     saveProductionInstructionServerToDb();
     saveProductionInstructionPlcToDb();
 
@@ -3186,7 +3220,8 @@ void tcpClient::applyProductionInstructionPlcRowStatus(int row)
     } else if (m_productionInstructionPlcMatchFailedRows.contains(row)) {
         rowBrush = QBrush(kMatchFailedColor);
         hasRowBrush = true;
-    } else if (m_productionInstructionPlcPendingCompareRows.contains(row)) {
+    } else if (m_productionInstructionPlcPendingCompareRows.contains(row)
+               || m_productionInstructionPlcSkippedRows.contains(row)) {
         rowBrush = QBrush(kPendingCompareColor);
         hasRowBrush = true;
     }
@@ -3278,6 +3313,20 @@ void tcpClient::compareProductionInstructionPlcWithEmptyTrayIn(const QStringList
         return;
     }
 
+    if (m_productionInstructionPlcComparePaused) {
+        if (m_productionInstructionPlcPendingReports.size() >= 100) {
+            m_productionInstructionPlcPendingReports.removeFirst();
+            appendToLog(QStringLiteral("生产指示对比：暂停期间待处理PLC报文超过100条，已丢弃最早一条"), true);
+        }
+        m_productionInstructionPlcPendingReports.append(plcModelNames);
+        saveProductionInstructionPlcPendingReportsToDb();
+        updateProductionInstructionPlcCompareState();
+        appendToLog(QStringLiteral("生产指示对比：当前已暂停，PLC车型报文暂存（待处理%1条）")
+                        .arg(m_productionInstructionPlcPendingReports.size()),
+                    false);
+        return;
+    }
+
     // PLC可能在同一搬运动作中重复发送相同三车型报文，一次重发不能再次消耗黄色行。
     const QString compareSignature = plcModelNames.join(QStringLiteral("\x1f"));
     const QDateTime now = QDateTime::currentDateTime();
@@ -3294,8 +3343,21 @@ void tcpClient::compareProductionInstructionPlcWithEmptyTrayIn(const QStringList
 
     int targetRow = -1;
     const int rowCount = m_productionInstructionPlcTable->rowCount();
+    if (m_productionInstructionPlcForcedCompareRow >= ProductionInstructionColumn::kDataStartRow
+        && m_productionInstructionPlcForcedCompareRow < rowCount
+        && m_productionInstructionPlcPendingCompareRows.contains(m_productionInstructionPlcForcedCompareRow)
+        && !m_productionInstructionPlcSkippedRows.contains(m_productionInstructionPlcForcedCompareRow)
+        && !m_productionInstructionPlcMatchSuccessRows.contains(m_productionInstructionPlcForcedCompareRow)
+        && !m_productionInstructionPlcMatchFailedRows.contains(m_productionInstructionPlcForcedCompareRow)) {
+        targetRow = m_productionInstructionPlcForcedCompareRow;
+    }
+    m_productionInstructionPlcForcedCompareRow = -1;
     for (int row = ProductionInstructionColumn::kDataStartRow; row < rowCount; ++row) {
+        if (targetRow >= 0) {
+            break;
+        }
         if (m_productionInstructionPlcPendingCompareRows.contains(row)
+            && !m_productionInstructionPlcSkippedRows.contains(row)
             && !m_productionInstructionPlcMatchSuccessRows.contains(row)
             && !m_productionInstructionPlcMatchFailedRows.contains(row)) {
             targetRow = row;
@@ -3356,6 +3418,11 @@ void tcpClient::compareProductionInstructionPlcWithEmptyTrayIn(const QStringList
     m_productionInstructionPlcMatchFailedRows.insert(targetRow);
     applyProductionInstructionPlcRowStatus(targetRow);
     handleProductionInstructionCompareFailure(targetRow);
+    m_productionInstructionPlcExceptionRow = targetRow;
+    m_productionInstructionPlcExceptionReport = plcModelNames;
+    m_productionInstructionPlcComparePaused = true;
+    saveProductionInstructionPlcPendingReportsToDb();
+    updateProductionInstructionPlcCompareState();
 
     const auto formatThreeModels = [](const QStringList &models) {
         QStringList parts;
@@ -3376,6 +3443,501 @@ void tcpClient::compareProductionInstructionPlcWithEmptyTrayIn(const QStringList
     const QString errorTime = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
     appendProductionInstructionErrorRecord(seqNo, errorTime, errorMessage);
     appendToLog(QStringLiteral("生产指示对比：%1").arg(errorMessage), true);
+}
+
+void tcpClient::onProductionInstructionPlcPauseClicked()
+{
+    m_productionInstructionPlcComparePaused = !m_productionInstructionPlcComparePaused;
+    updateProductionInstructionPlcCompareState();
+
+    if (m_productionInstructionPlcComparePaused) {
+        appendToLog(QStringLiteral("生产指示对比：已暂停，后续PLC车型报文将暂存"), false);
+        return;
+    }
+
+    const QVector<QStringList> pendingReports = m_productionInstructionPlcPendingReports;
+    m_productionInstructionPlcPendingReports.clear();
+    saveProductionInstructionPlcPendingReportsToDb();
+    appendToLog(QStringLiteral("生产指示对比：已继续，开始处理暂停期间暂存的%1条PLC车型报文")
+                    .arg(pendingReports.size()),
+                false);
+    for (const QStringList &report : pendingReports) {
+        compareProductionInstructionPlcWithEmptyTrayIn(report);
+    }
+    updateProductionInstructionPlcCompareState();
+}
+
+void tcpClient::updateProductionInstructionPlcCompareState()
+{
+    if (m_productionInstructionPlcCompareStateLabel) {
+        const QString stateText = m_productionInstructionPlcComparePaused
+                                       ? QStringLiteral("状态：已暂停（待处理%1条）")
+                                             .arg(m_productionInstructionPlcPendingReports.size())
+                                       : QStringLiteral("状态：自动运行");
+        m_productionInstructionPlcCompareStateLabel->setText(stateText);
+        m_productionInstructionPlcCompareStateLabel->setStyleSheet(
+            m_productionInstructionPlcComparePaused
+                ? QStringLiteral("color: #C62828;")
+                : QStringLiteral("color: #2E7D32;"));
+    }
+    if (m_productionInstructionPlcPauseButton) {
+        m_productionInstructionPlcPauseButton->setText(
+            m_productionInstructionPlcComparePaused ? QStringLiteral("继续对比") : QStringLiteral("暂停对比"));
+    }
+    if (m_productionInstructionPlcExceptionButton) {
+        m_productionInstructionPlcExceptionButton->setEnabled(true);
+    }
+}
+
+void tcpClient::onProductionInstructionPlcExceptionClicked()
+{
+    const int row = m_productionInstructionPlcExceptionRow;
+    const bool hasCurrentException =
+        m_productionInstructionPlcTable
+        && row >= ProductionInstructionColumn::kDataStartRow
+        && row < m_productionInstructionPlcTable->rowCount()
+        && m_productionInstructionPlcExceptionReport.size() == 3;
+    if (!m_productionInstructionPlcTable) {
+        return;
+    }
+
+    QStringList expectedModels;
+    if (hasCurrentException) {
+        for (int col = ProductionInstructionColumn::kPlcVehicleFirst;
+             col <= ProductionInstructionColumn::kPlcVehicleLast; ++col) {
+            if (QTableWidgetItem *item = m_productionInstructionPlcTable->item(row, col)) {
+                expectedModels << item->text().trimmed();
+            } else {
+                expectedModels << QString();
+            }
+        }
+    }
+
+    QMessageBox dialog(this);
+    dialog.setWindowTitle(QStringLiteral("车型对比异常处理"));
+    dialog.setText(QStringLiteral("当前对比失败，请选择处理方式。"));
+    dialog.setInformativeText(
+        hasCurrentException
+            ? QStringLiteral("PLC当前计划车型：%1\n当前异常报文：%2\n\n请在下方列表选择需要处理的后续报文。")
+                  .arg(expectedModels.join(QStringLiteral(" / ")))
+                  .arg(m_productionInstructionPlcExceptionReport.join(QStringLiteral(" / ")))
+            : QStringLiteral("当前没有未处理的异常报文。\n\n请在下方列表查看和处理暂存的后续报文。"));
+    QListWidget *reportList = new QListWidget(&dialog);
+    reportList->setSelectionMode(QAbstractItemView::SingleSelection);
+    reportList->setMinimumHeight(150);
+    for (int index = 0; index < m_productionInstructionPlcPendingReports.size(); ++index) {
+        reportList->addItem(QStringLiteral("报文%1：%2")
+                                .arg(index + 1)
+                                .arg(m_productionInstructionPlcPendingReports.at(index).join(QStringLiteral(" / "))));
+    }
+    if (reportList->count() > 0) {
+        reportList->setCurrentRow(0);
+    } else {
+        reportList->addItem(QStringLiteral("暂无待处理的后续报文"));
+        reportList->item(0)->setFlags(Qt::NoItemFlags);
+    }
+    QComboBox *targetRowCombo = new QComboBox(&dialog);
+    for (int targetRow = ProductionInstructionColumn::kDataStartRow;
+         targetRow < m_productionInstructionPlcTable->rowCount(); ++targetRow) {
+        if (!m_productionInstructionPlcPendingCompareRows.contains(targetRow)
+            || m_productionInstructionPlcSkippedRows.contains(targetRow)
+            || m_productionInstructionPlcMatchSuccessRows.contains(targetRow)
+            || m_productionInstructionPlcMatchFailedRows.contains(targetRow)) {
+            continue;
+        }
+        targetRowCombo->addItem(QStringLiteral("序号%1").arg(targetRow + 1), targetRow);
+    }
+    int contentRowIndex = -1;
+    if (QGridLayout *messageLayout = qobject_cast<QGridLayout *>(dialog.layout())) {
+        const int rowIndex = messageLayout->rowCount();
+        contentRowIndex = rowIndex;
+        messageLayout->addWidget(new QLabel(QStringLiteral("选择后续报文："), &dialog), rowIndex + 1, 0);
+        const int columnSpan = qMax(1, messageLayout->columnCount());
+        messageLayout->addWidget(reportList, rowIndex + 2, 0, 1, columnSpan);
+        messageLayout->addWidget(new QLabel(QStringLiteral("对比计划行："), &dialog), rowIndex + 3, 0);
+        messageLayout->addWidget(targetRowCombo, rowIndex + 3, 1, 1, qMax(1, columnSpan - 1));
+    }
+    dialog.setMinimumSize(900, 560);
+    QPushButton *manualPassButton =
+        dialog.addButton(QStringLiteral("人工确认通过"), QMessageBox::AcceptRole);
+    QPushButton *skipRowButton =
+        dialog.addButton(QStringLiteral("跳过当前计划行并重比"), QMessageBox::ActionRole);
+    // 保留旧分支兼容性，但不再显示旧的二级报文管理按钮；报文统一在本窗口列表中处理。
+    QPushButton *manageReportsButton =
+        dialog.addButton(QStringLiteral("选择/删除后续报文"), QMessageBox::ActionRole);
+    manageReportsButton->setVisible(false);
+    QPushButton *extraVehicleButton =
+        dialog.addButton(QStringLiteral("额外车辆，不消耗计划行"), QMessageBox::ActionRole);
+    QPushButton *discardButton =
+        dialog.addButton(QStringLiteral("作废本次PLC报文"), QMessageBox::DestructiveRole);
+
+    QPushButton *compareSelectedReportButton =
+        dialog.addButton(QStringLiteral("对比选中报文"), QMessageBox::ActionRole);
+    QPushButton *deleteSelectedReportButton =
+        dialog.addButton(QStringLiteral("删除选中报文"), QMessageBox::DestructiveRole);
+    // QMessageBox 在没有标准按钮时会禁用标题栏关闭按钮；保留一个隐藏的
+    // Cancel 作为内部关闭通道，不在界面上显示 Cancel。
+    QPushButton *hiddenCloseButton = dialog.addButton(QMessageBox::Cancel);
+    hiddenCloseButton->setVisible(false);
+    dialog.setWindowFlags(dialog.windowFlags() | Qt::WindowCloseButtonHint);
+    QHash<QAbstractButton *, bool> queuedReportButtons;
+    queuedReportButtons.insert(compareSelectedReportButton, true);
+    queuedReportButtons.insert(deleteSelectedReportButton, false);
+    compareSelectedReportButton->setEnabled(!m_productionInstructionPlcPendingReports.isEmpty()
+                                             && targetRowCombo->count() > 0);
+    deleteSelectedReportButton->setEnabled(!m_productionInstructionPlcPendingReports.isEmpty());
+    manualPassButton->setEnabled(hasCurrentException);
+    skipRowButton->setEnabled(hasCurrentException);
+    extraVehicleButton->setEnabled(hasCurrentException);
+    discardButton->setEnabled(hasCurrentException);
+    QAbstractButton *selectedActionButton = nullptr;
+    for (QAbstractButton *button : {static_cast<QAbstractButton *>(manualPassButton),
+                                    static_cast<QAbstractButton *>(skipRowButton),
+                                    static_cast<QAbstractButton *>(extraVehicleButton),
+                                    static_cast<QAbstractButton *>(discardButton),
+                                    static_cast<QAbstractButton *>(manageReportsButton)}) {
+        button->setVisible(false);
+    }
+    QWidget *currentActions = new QWidget(&dialog);
+    QHBoxLayout *currentActionsLayout = new QHBoxLayout(currentActions);
+    currentActionsLayout->setContentsMargins(0, 0, 0, 0);
+    const auto addCurrentAction = [&](const QString &text, QAbstractButton *nativeButton) {
+        QPushButton *button = new QPushButton(text, currentActions);
+        currentActionsLayout->addWidget(button);
+        connect(button, &QPushButton::clicked, &dialog, [&dialog, &selectedActionButton, nativeButton]() {
+            selectedActionButton = nativeButton;
+            dialog.done(QDialog::Accepted);
+        });
+        return button;
+    };
+    QPushButton *manualPassAction = addCurrentAction(QStringLiteral("人工确认通过"), manualPassButton);
+    QPushButton *discardAction = addCurrentAction(QStringLiteral("作废本次PLC报文"), discardButton);
+    QPushButton *skipRowAction = addCurrentAction(QStringLiteral("跳过当前计划行并重比"), skipRowButton);
+    QPushButton *extraVehicleAction = addCurrentAction(QStringLiteral("额外车辆，不消耗计划行"), extraVehicleButton);
+    manualPassAction->setEnabled(hasCurrentException);
+    discardAction->setEnabled(hasCurrentException);
+    skipRowAction->setEnabled(hasCurrentException);
+    extraVehicleAction->setEnabled(hasCurrentException);
+    if (QGridLayout *messageLayout = qobject_cast<QGridLayout *>(dialog.layout())) {
+        messageLayout->addWidget(currentActions, qMax(0, contentRowIndex), 0, 1,
+                                 qMax(1, messageLayout->columnCount()));
+    }
+    // QMessageBox 默认可能把按钮区放在自定义控件之前，重新放置按钮区，
+    // 确保“删除/对比选中报文”始终显示在报文表格下方。
+    if (QGridLayout *messageLayout = qobject_cast<QGridLayout *>(dialog.layout())) {
+        if (QDialogButtonBox *buttonBox = dialog.findChild<QDialogButtonBox *>()) {
+            messageLayout->removeWidget(buttonBox);
+            messageLayout->addWidget(buttonBox, messageLayout->rowCount(), 0, 1,
+                                     qMax(1, messageLayout->columnCount()));
+        }
+    }
+    dialog.exec();
+
+    if (queuedReportButtons.contains(dialog.clickedButton())) {
+        const bool compareSelected = queuedReportButtons.value(dialog.clickedButton());
+        const int selected = reportList->currentRow();
+        if (selected < 0 || selected >= m_productionInstructionPlcPendingReports.size()) {
+            QMessageBox::warning(this, QStringLiteral("提示"), QStringLiteral("请先在列表中选择一条后续报文。"));
+            return;
+        }
+        if (!compareSelected) {
+            if (!showPasswordDialog(QStringLiteral("密码验证"),
+                                     QStringLiteral("请输入密码以删除选中的PLC报文："))) {
+                return;
+            }
+            const QString deletedReport =
+                m_productionInstructionPlcPendingReports.at(selected).join(QStringLiteral(" / "));
+            appendProductionInstructionErrorRecord(
+                row + 1,
+                QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")),
+                QStringLiteral("人工删除后续PLC报文：%1").arg(deletedReport));
+            m_productionInstructionPlcPendingReports.removeAt(selected);
+            saveProductionInstructionPlcPendingReportsToDb();
+            updateProductionInstructionPlcCompareState();
+            return;
+        }
+
+        const int targetRow = targetRowCombo->currentData().toInt();
+        if (targetRow < ProductionInstructionColumn::kDataStartRow) {
+            QMessageBox::warning(this, QStringLiteral("提示"), QStringLiteral("当前没有可对比的计划行。"));
+            return;
+        }
+        const QStringList selectedReport = m_productionInstructionPlcPendingReports.takeAt(selected);
+        // 这里只处理选中的后续报文，当前异常报文和异常计划行必须保留，
+        // 由现场人员随后使用“人工确认/作废/跳过”等当前报文操作处理。
+        m_productionInstructionPlcForcedCompareRow = targetRow;
+        m_productionInstructionPlcComparePaused = false;
+        m_lastProductionInstructionCompareSignature.clear();
+        m_lastProductionInstructionCompareTime = QDateTime();
+        saveProductionInstructionPlcPendingReportsToDb();
+        updateProductionInstructionPlcCompareState();
+        compareProductionInstructionPlcWithEmptyTrayIn(selectedReport);
+        // 当前异常尚未处理，处理后续报文不能把整体状态恢复为自动运行。
+        if (m_productionInstructionPlcExceptionRow >= ProductionInstructionColumn::kDataStartRow
+            && m_productionInstructionPlcExceptionReport.size() == 3) {
+            m_productionInstructionPlcComparePaused = true;
+        }
+        saveProductionInstructionPlcPendingReportsToDb();
+        updateProductionInstructionPlcCompareState();
+    } else if (selectedActionButton == manualPassButton) {
+        if (!showPasswordDialog(QStringLiteral("密码验证"),
+                                 QStringLiteral("请输入密码以人工确认车型对比通过："))) {
+            return;
+        }
+        m_productionInstructionPlcMatchFailedRows.remove(row);
+        m_productionInstructionPlcPendingCompareRows.remove(row);
+        m_productionInstructionPlcMatchSuccessRows.insert(row);
+        applyProductionInstructionPlcRowStatus(row);
+        appendToLog(QStringLiteral("生产指示对比：序号%1由现场人工确认通过")
+                        .arg(row + 1),
+                    false);
+        m_productionInstructionPlcExceptionRow = -1;
+        m_productionInstructionPlcExceptionReport.clear();
+        saveProductionInstructionPlcPendingReportsToDb();
+        handleProductionInstructionCompareSuccess(row, 4);
+        updateProductionInstructionPlcCompareState();
+    } else if (selectedActionButton == skipRowButton) {
+        if (!showPasswordDialog(QStringLiteral("密码验证"),
+                                 QStringLiteral("请输入密码以跳过当前生产指示行："))) {
+            return;
+        }
+
+        const QString errorTime = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+        appendProductionInstructionErrorRecord(
+            row + 1, errorTime,
+            QStringLiteral("空托盘 序号%1 现场跳过当前计划行，使用本次PLC报文重新对比下一行")
+                .arg(row + 1));
+        const QStringList retryReport = m_productionInstructionPlcExceptionReport;
+        m_productionInstructionPlcMatchFailedRows.remove(row);
+        // 当前计划行保留在表格中并继续显示黄色，但加入“跳过匹配”集合，
+        // 本次及后续PLC报文不会再次消耗这一行。
+        m_productionInstructionPlcPendingCompareRows.insert(row);
+        m_productionInstructionPlcSkippedRows.insert(row);
+        applyProductionInstructionPlcRowStatus(row);
+        m_productionInstructionPlcExceptionRow = -1;
+        m_productionInstructionPlcExceptionReport.clear();
+        saveProductionInstructionPlcPendingReportsToDb();
+        m_lastProductionInstructionCompareSignature.clear();
+        m_lastProductionInstructionCompareTime = QDateTime();
+        appendToLog(QStringLiteral("生产指示对比：当前计划行保留为黄色并跳过匹配，使用原PLC报文重新对比下一行"), false);
+
+        // 当前报文优先重比；随后再处理暂停期间收到的报文。
+        m_productionInstructionPlcComparePaused = false;
+        updateProductionInstructionPlcCompareState();
+        compareProductionInstructionPlcWithEmptyTrayIn(retryReport);
+        const QVector<QStringList> pendingReports = m_productionInstructionPlcPendingReports;
+        m_productionInstructionPlcPendingReports.clear();
+        saveProductionInstructionPlcPendingReportsToDb();
+        for (const QStringList &report : pendingReports) {
+            compareProductionInstructionPlcWithEmptyTrayIn(report);
+        }
+        updateProductionInstructionPlcCompareState();
+    } else if (selectedActionButton == manageReportsButton) {
+        QDialog reportDialog(this);
+        reportDialog.setWindowTitle(QStringLiteral("后续PLC报文处理"));
+        reportDialog.setMinimumSize(760, 460);
+        QVBoxLayout *reportLayout = new QVBoxLayout(&reportDialog);
+        reportLayout->addWidget(new QLabel(QStringLiteral("选择后续报文，并指定需要对比的计划行："), &reportDialog));
+        QListWidget *reportList = new QListWidget(&reportDialog);
+        for (int index = 0; index < m_productionInstructionPlcPendingReports.size(); ++index) {
+            reportList->addItem(QStringLiteral("报文%1：%2")
+                                    .arg(index + 1)
+                                    .arg(m_productionInstructionPlcPendingReports.at(index).join(QStringLiteral(" / "))));
+        }
+        reportLayout->addWidget(reportList, 1);
+        QHBoxLayout *targetLayout = new QHBoxLayout();
+        targetLayout->addWidget(new QLabel(QStringLiteral("对比计划行："), &reportDialog));
+        QComboBox *targetCombo = new QComboBox(&reportDialog);
+        for (int targetRow = ProductionInstructionColumn::kDataStartRow;
+             targetRow < m_productionInstructionPlcTable->rowCount(); ++targetRow) {
+            if (!m_productionInstructionPlcPendingCompareRows.contains(targetRow)
+                || m_productionInstructionPlcSkippedRows.contains(targetRow)
+                || m_productionInstructionPlcMatchSuccessRows.contains(targetRow)
+                || m_productionInstructionPlcMatchFailedRows.contains(targetRow)) {
+                continue;
+            }
+            targetCombo->addItem(QStringLiteral("序号%1").arg(targetRow + 1), targetRow);
+        }
+        targetLayout->addWidget(targetCombo, 1);
+        reportLayout->addLayout(targetLayout);
+        QDialogButtonBox *reportButtons = new QDialogButtonBox(&reportDialog);
+        QPushButton *compareSelectedButton = reportButtons->addButton(QStringLiteral("选中报文进行对比"), QDialogButtonBox::AcceptRole);
+        QPushButton *deleteSelectedButton = reportButtons->addButton(QStringLiteral("删除选中报文"), QDialogButtonBox::DestructiveRole);
+        reportButtons->addButton(QDialogButtonBox::Cancel);
+        reportLayout->addWidget(reportButtons);
+        connect(compareSelectedButton, &QPushButton::clicked, &reportDialog, &QDialog::accept);
+        connect(deleteSelectedButton, &QPushButton::clicked, &reportDialog, [&]() {
+            const int selected = reportList->currentRow();
+            if (selected < 0 || selected >= m_productionInstructionPlcPendingReports.size()) {
+                QMessageBox::warning(&reportDialog, QStringLiteral("提示"), QStringLiteral("请先选择一条后续报文。"));
+                return;
+            }
+            if (!showPasswordDialog(QStringLiteral("密码验证"), QStringLiteral("请输入密码以删除选中的PLC报文："))) {
+                return;
+            }
+            const QString deletedReport = m_productionInstructionPlcPendingReports.takeAt(selected).join(QStringLiteral(" / "));
+            appendProductionInstructionErrorRecord(row + 1,
+                                                   QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")),
+                                                   QStringLiteral("人工删除后续PLC报文：%1").arg(deletedReport));
+            saveProductionInstructionPlcPendingReportsToDb();
+            reportList->takeItem(selected);
+        });
+        reportDialog.exec();
+        if (reportDialog.result() == QDialog::Accepted) {
+            const int selected = reportList->currentRow();
+            const int targetRow = targetCombo->currentData().toInt();
+            if (selected >= 0 && selected < m_productionInstructionPlcPendingReports.size()
+                && targetRow >= ProductionInstructionColumn::kDataStartRow) {
+                const QStringList selectedReport = m_productionInstructionPlcPendingReports.takeAt(selected);
+                if (m_productionInstructionPlcExceptionReport.size() == 3) {
+                    m_productionInstructionPlcPendingReports.prepend(m_productionInstructionPlcExceptionReport);
+                    m_productionInstructionPlcMatchFailedRows.remove(m_productionInstructionPlcExceptionRow);
+                    m_productionInstructionPlcPendingCompareRows.insert(m_productionInstructionPlcExceptionRow);
+                    applyProductionInstructionPlcRowStatus(m_productionInstructionPlcExceptionRow);
+                    m_productionInstructionPlcExceptionRow = -1;
+                    m_productionInstructionPlcExceptionReport.clear();
+                }
+                m_productionInstructionPlcForcedCompareRow = targetRow;
+                m_productionInstructionPlcComparePaused = false;
+                saveProductionInstructionPlcPendingReportsToDb();
+                updateProductionInstructionPlcCompareState();
+                compareProductionInstructionPlcWithEmptyTrayIn(selectedReport);
+                saveProductionInstructionPlcPendingReportsToDb();
+            }
+        }
+    } else if (selectedActionButton == extraVehicleButton) {
+        if (!showPasswordDialog(QStringLiteral("密码验证"),
+                                 QStringLiteral("请输入密码以登记计划外车辆："))) {
+            return;
+        }
+
+        const QString errorTime = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+        appendProductionInstructionErrorRecord(
+            row + 1, errorTime,
+            QStringLiteral("计划外车辆：PLC车型为%1；当前计划行保留待对比")
+                .arg(m_productionInstructionPlcExceptionReport.join(QStringLiteral("、"))));
+        m_productionInstructionPlcMatchFailedRows.remove(row);
+        m_productionInstructionPlcPendingCompareRows.insert(row);
+        m_productionInstructionPlcSkippedRows.remove(row);
+        applyProductionInstructionPlcRowStatus(row);
+        m_productionInstructionPlcExceptionRow = -1;
+        m_productionInstructionPlcExceptionReport.clear();
+        saveProductionInstructionPlcPendingReportsToDb();
+        m_productionInstructionPlcComparePaused = false;
+        m_lastProductionInstructionCompareSignature.clear();
+        m_lastProductionInstructionCompareTime = QDateTime();
+        appendToLog(QStringLiteral("生产指示对比：当前PLC报文已登记为计划外车辆，当前计划行保持黄色待对比"), false);
+        updateProductionInstructionPlcCompareState();
+        saveProductionInstructionPlcToDb();
+
+        const QVector<QStringList> pendingReports = m_productionInstructionPlcPendingReports;
+        m_productionInstructionPlcPendingReports.clear();
+        saveProductionInstructionPlcPendingReportsToDb();
+        for (const QStringList &report : pendingReports) {
+            compareProductionInstructionPlcWithEmptyTrayIn(report);
+        }
+        updateProductionInstructionPlcCompareState();
+    } else if (selectedActionButton == discardButton) {
+        m_productionInstructionPlcMatchFailedRows.remove(row);
+        m_productionInstructionPlcPendingCompareRows.insert(row);
+        applyProductionInstructionPlcRowStatus(row);
+        m_productionInstructionPlcExceptionRow = -1;
+        m_productionInstructionPlcExceptionReport.clear();
+        saveProductionInstructionPlcPendingReportsToDb();
+        m_productionInstructionPlcComparePaused = false;
+        m_lastProductionInstructionCompareSignature.clear();
+        m_lastProductionInstructionCompareTime = QDateTime();
+        appendToLog(QStringLiteral("生产指示对比：已作废本次PLC车型报文，当前计划行恢复待对比"), false);
+        updateProductionInstructionPlcCompareState();
+        saveProductionInstructionPlcToDb();
+
+        // 当前异常报文作废后，暂停期间收到的后续报文不能遗留在队列中；
+        // 立即按接收顺序重新送入对比流程，避免报文“消失”。
+        const QVector<QStringList> pendingReports = m_productionInstructionPlcPendingReports;
+        m_productionInstructionPlcPendingReports.clear();
+        saveProductionInstructionPlcPendingReportsToDb();
+        for (const QStringList &report : pendingReports) {
+            compareProductionInstructionPlcWithEmptyTrayIn(report);
+        }
+        updateProductionInstructionPlcCompareState();
+    }
+}
+
+void tcpClient::saveProductionInstructionPlcPendingReportsToDb()
+{
+    QSqlDatabase db = QSqlDatabase::database();
+    if (!db.isOpen()) {
+        return;
+    }
+    QSqlQuery clearQuery(db);
+    if (!clearQuery.exec(QStringLiteral("DELETE FROM production_instruction_plc_pending_reports"))) {
+        appendToLog(QStringLiteral("生产指示对比：清理待处理PLC报文失败: %1").arg(clearQuery.lastError().text()), true);
+        return;
+    }
+    QSqlQuery insertQuery(db);
+    insertQuery.prepare(QStringLiteral(
+        "INSERT INTO production_instruction_plc_pending_reports "
+        "(receive_time, vehicle1, vehicle2, vehicle3, report_status, is_current_exception, exception_row) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)"));
+    if (m_productionInstructionPlcExceptionReport.size() == 3) {
+        insertQuery.addBindValue(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
+        insertQuery.addBindValue(m_productionInstructionPlcExceptionReport.value(0));
+        insertQuery.addBindValue(m_productionInstructionPlcExceptionReport.value(1));
+        insertQuery.addBindValue(m_productionInstructionPlcExceptionReport.value(2));
+        insertQuery.addBindValue(QStringLiteral("exception"));
+        insertQuery.addBindValue(1);
+        insertQuery.addBindValue(m_productionInstructionPlcExceptionRow);
+        if (!insertQuery.exec()) {
+            appendToLog(QStringLiteral("生产指示对比：保存当前异常PLC报文失败: %1").arg(insertQuery.lastError().text()), true);
+        }
+    }
+    for (const QStringList &report : m_productionInstructionPlcPendingReports) {
+        if (report.size() != 3) {
+            continue;
+        }
+        insertQuery.clear();
+        insertQuery.prepare(QStringLiteral(
+            "INSERT INTO production_instruction_plc_pending_reports "
+            "(receive_time, vehicle1, vehicle2, vehicle3, report_status, is_current_exception, exception_row) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)"));
+        insertQuery.addBindValue(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
+        insertQuery.addBindValue(report.value(0));
+        insertQuery.addBindValue(report.value(1));
+        insertQuery.addBindValue(report.value(2));
+        insertQuery.addBindValue(QStringLiteral("queued"));
+        insertQuery.addBindValue(0);
+        insertQuery.addBindValue(QVariant());
+        insertQuery.exec();
+    }
+}
+
+void tcpClient::loadProductionInstructionPlcPendingReportsFromDb()
+{
+    QSqlDatabase db = QSqlDatabase::database();
+    if (!db.isOpen()) {
+        return;
+    }
+    QSqlQuery query(db);
+    query.prepare(QStringLiteral(
+        "SELECT vehicle1, vehicle2, vehicle3, report_status, is_current_exception, exception_row "
+        "FROM production_instruction_plc_pending_reports ORDER BY id ASC"));
+    if (!query.exec()) {
+        return;
+    }
+    m_productionInstructionPlcPendingReports.clear();
+    m_productionInstructionPlcExceptionReport.clear();
+    m_productionInstructionPlcExceptionRow = -1;
+    while (query.next()) {
+        const QStringList report = {query.value(0).toString(), query.value(1).toString(), query.value(2).toString()};
+        if (query.value(4).toInt() != 0) {
+            m_productionInstructionPlcExceptionReport = report;
+            m_productionInstructionPlcExceptionRow = query.value(5).toInt();
+            m_productionInstructionPlcComparePaused = true;
+        } else {
+            m_productionInstructionPlcPendingReports.append(report);
+        }
+    }
+    updateProductionInstructionPlcCompareState();
 }
 
 void tcpClient::refreshProductionInstructionServerRowStatuses()
@@ -4050,6 +4612,12 @@ void tcpClient::clearProductionInstructionPlcTable()
         clearProductionInstructionPlcWorkRow(row);
     }
     m_productionInstructionPlcRowTimes.clear();
+    m_productionInstructionPlcPendingReports.clear();
+    m_productionInstructionPlcSkippedRows.clear();
+    m_productionInstructionPlcExceptionRow = -1;
+    m_productionInstructionPlcExceptionReport.clear();
+    m_productionInstructionPlcComparePaused = false;
+    updateProductionInstructionPlcCompareState();
 }
 
 bool tcpClient::isProductionInstructionServerTableFull() const
@@ -5174,6 +5742,7 @@ void tcpClient::loadProductionInstructionFromDb()
 {
     loadProductionInstructionServerFromDb();
     loadProductionInstructionPlcFromDb();
+    loadProductionInstructionPlcPendingReportsFromDb();
     loadProductionInstructionErrorsFromDb();
     ensureProductionInstructionRealtimeTable();
     loadProductionInstructionRealtimeFromDb();
@@ -5612,6 +6181,8 @@ void tcpClient::loadProductionInstructionHistoryRecords()
             return QStringLiteral("待对比");
         case 2:
             return QStringLiteral("对比成功");
+        case 4:
+            return QStringLiteral("人工确认通过");
         case 3:
             return QStringLiteral("对比失败");
         default:
@@ -5627,6 +6198,7 @@ void tcpClient::loadProductionInstructionHistoryRecords()
         case 1:
             return QBrush(kPendingCompareColor);
         case 2:
+        case 4:
             return QBrush(kMatchSuccessColor);
         case 3:
             return QBrush(kMatchFailedColor);
@@ -5661,7 +6233,7 @@ void tcpClient::loadProductionInstructionHistoryRecords()
             };
 
             const QBrush statusBrush = plcCompareStatusBrush(compareStatus);
-            const bool hasStatusBrush = (compareStatus >= 1 && compareStatus <= 3);
+            const bool hasStatusBrush = (compareStatus >= 1 && compareStatus <= 4);
 
             for (int col = 0; col < cellTexts.size(); ++col) {
                 QTableWidgetItem *item = new QTableWidgetItem(cellTexts.value(col));
@@ -8335,6 +8907,12 @@ void tcpClient::createDatabaseTables()
             }
         }
     }
+
+    query.exec("CREATE TABLE IF NOT EXISTS production_instruction_plc_pending_reports ("
+               "id INT PRIMARY KEY AUTO_INCREMENT, receive_time VARCHAR(32) NOT NULL,"
+               "vehicle1 VARCHAR(255), vehicle2 VARCHAR(255), vehicle3 VARCHAR(255),"
+               "report_status VARCHAR(16) DEFAULT 'queued', is_current_exception TINYINT DEFAULT 0,"
+               "exception_row INT NULL)");
 
     if (query.exec("CREATE TABLE IF NOT EXISTS production_instruction_errors_history ("
                    "id INT PRIMARY KEY AUTO_INCREMENT,"

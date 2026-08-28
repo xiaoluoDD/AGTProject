@@ -284,13 +284,18 @@ private:
                                             const QString &productionLine = QString()); ///< 按车型代码/产线更新绑定表
     bool ensureCamryBindingRowExists(const QString &vehicleCode, const QString &modelName,
                                      const QString &targetAssembly); ///< 确保凯美瑞1L/2L绑定行存在
-    void handleProductionInstructionCompareSuccess(int workRow); ///< 对比成功后入库并上移工作区
+    void handleProductionInstructionCompareSuccess(int workRow, int compareStatus = 2); ///< 对比成功后入库并上移工作区
     void handleProductionInstructionCompareFailure(int workRow); ///< 对比失败后保留当前工作行并刷新状态
     void shiftProductionInstructionServerRowsUp(int fromRow); ///< 工作区从指定行起上移一行
     void shiftProductionInstructionPlcWorkRowsUp(int fromRow); ///< PLC工作区从指定行起上移一行
     void refreshProductionInstructionServerConfirmButtonBindings(); ///< 刷新确认按钮与行号绑定
     QString resolveVehicleNameByModelCode(unsigned int modelCode) const; ///< 车型代码转名称
     void compareProductionInstructionPlcWithEmptyTrayIn(const QStringList &plcModelNames); ///< PLC空托盘搬入三车型对比
+    void onProductionInstructionPlcPauseClicked(); ///< 暂停/继续PLC车型对比
+    void onProductionInstructionPlcExceptionClicked(); ///< 打开PLC车型异常处理
+    void updateProductionInstructionPlcCompareState(); ///< 更新PLC车型对比状态显示
+    void saveProductionInstructionPlcPendingReportsToDb(); ///< 保存暂停期间PLC报文队列
+    void loadProductionInstructionPlcPendingReportsFromDb(); ///< 加载暂停期间PLC报文队列
     void clearProductionInstructionServerTable(); ///< 清空左侧生产指示表格（保留序号与确认按钮）
     void clearProductionInstructionPlcTable(); ///< 清空PLC空托盘表格
     void archiveProductionInstructionServerTable(bool autoTriggered); ///< 保存历史并清空生产指示表
@@ -515,7 +520,6 @@ private:
     QTableWidget* m_productionInstructionServerTable; ///< 生产指示-服务端工作区（序号+产线+3车型+确认）
     QTableWidget* m_productionInstructionPlcTable; ///< 生产指示-PLC工作区（序号+产线+3车型）
     QTableWidget* m_productionInstructionErrorTable; ///< 生产指示对比-右侧报错记录（序号+时间+信息）
-    QPushButton* m_productionInstructionPlcSaveToHistoryButton; ///< 空托盘保存到历史（已禁用）
     QDialog* m_productionInstructionHistoryRecordDialog; ///< 生产指示对比-历史记录查看界面
     QComboBox* m_productionInstructionHistoryTypeCombo; ///< 历史记录类型选择
     QComboBox* m_productionInstructionHistoryDateModeCombo; ///< 历史记录日期模式（全部/指定日期）
@@ -527,6 +531,7 @@ private:
     QMap<QString, int> m_assemblyPlanLastPlanQtyByLine; ///< 车型代码|产线->上次 assembly_plan plan_qty
     QSet<int> m_productionInstructionServerConfirmedRows; ///< 生产指示已确认行（0-based，左侧灰色不可编辑）
     QSet<int> m_productionInstructionPlcPendingCompareRows; ///< PLC工作区待对比行（0-based，黄色）
+    QSet<int> m_productionInstructionPlcSkippedRows; ///< PLC工作区暂时跳过匹配的异常行（仍显示黄色）
     QSet<int> m_productionInstructionPlcMatchSuccessRows; ///< PLC工作区对比成功行（绿色）
     QSet<int> m_productionInstructionPlcMatchFailedRows; ///< PLC工作区对比失败行（红色）
     QSet<int> m_productionInstructionPlcInTransitSuccessRows; ///< PLC路上区对比成功行（0-6）
@@ -535,6 +540,14 @@ private:
     QMap<int, QString> m_productionInstructionPlcRowTimes; ///< PLC行记录时间（左侧确认时间）
     QString m_lastProductionInstructionCompareSignature; ///< 最近一次PLC空托盘对比报文签名
     QDateTime m_lastProductionInstructionCompareTime; ///< 最近一次PLC空托盘对比时间
+    QVector<QStringList> m_productionInstructionPlcPendingReports; ///< 暂停期间暂存的PLC车型报文
+    bool m_productionInstructionPlcComparePaused; ///< 是否暂停PLC车型对比
+    QPushButton* m_productionInstructionPlcPauseButton; ///< 暂停/继续车型对比按钮
+    QPushButton* m_productionInstructionPlcExceptionButton; ///< 异常处理按钮
+    QLabel* m_productionInstructionPlcCompareStateLabel; ///< 车型对比状态标签
+    int m_productionInstructionPlcExceptionRow; ///< 当前待处理异常行
+    QStringList m_productionInstructionPlcExceptionReport; ///< 当前待处理PLC车型报文
+    int m_productionInstructionPlcForcedCompareRow = -1; ///< 人工指定的PLC对比目标行
     static constexpr int kProductionInstructionRowCount = 500; ///< 生产指示/PLC表格固定行数
     QPushButton* pushButtonOvertimeTime; ///< 加班时间选择按钮
     QPushButton* pushButtonSaveAssemblyIndicator; ///< 保存总装指示表按钮
