@@ -416,6 +416,10 @@ private:
     bool processProductionDataJson(const QJsonObject &obj, bool saveToTable = true); ///< 处理生产数据上报JSON
     bool processVehiclePartsJson(const QJsonObject &obj); ///< 服务端整包同步车型绑定（vehicle_parts）
     bool processAssemblyPlanJson(const QJsonObject &obj); ///< 服务端 assembly_plan：更新当前托数
+    void loadAssemblyPlanCountersFromDb(); ///< 从数据库恢复 assembly_plan 累计托数
+    bool saveAssemblyPlanCounter(const QString &key, const QString &vehicleCode,
+                                 const QString &vehiclePartName, const QString &productionLine,
+                                 int planQty); ///< 持久化 assembly_plan 累计托数
     bool processAssemblyInstructionJson(const QJsonObject &obj, bool saveToTable = true); ///< 总装指令：依车型+时间戳定位时段列，每条消息+1（忽略次数字段）
     bool processAssemblyPickupFullSyncJson(const QJsonObject &obj, bool saveToTable = true); ///< 处理总装引取全量同步（ED）
     bool isDateTimeInCurrentShiftWindow(const QDateTime &recordDateTime); ///< 时间是否落在当前班次窗口内

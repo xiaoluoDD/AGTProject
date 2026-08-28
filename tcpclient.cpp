@@ -672,6 +672,9 @@ tcpClient::tcpClient(QWidget *parent)
         loadModelBindingsFromDb();
         qDebug() << "loadModelBindingsFromDb completed";
 
+        loadAssemblyPlanCountersFromDb();
+        qDebug() << "loadAssemblyPlanCountersFromDb completed";
+
         loadProductionInstructionFromDb();
         qDebug() << "loadProductionInstructionFromDb completed";
 
@@ -8861,6 +8864,20 @@ void tcpClient::createDatabaseTables()
     } else {
         qWarning() << "车型绑定表创建失败:" << query.lastError().text();
     }
+
+    // 服务端 assembly_plan 累计托数缓存。使用稳定的缓存键持久化，避免程序重启后丢失上次 plan_qty。
+    if (query.exec("CREATE TABLE IF NOT EXISTS assembly_plan_counters ("
+                   "plan_key VARCHAR(512) PRIMARY KEY,"
+                   "vehicle_code VARCHAR(255) NULL,"
+                   "vehicle_part_name VARCHAR(255) NOT NULL,"
+                   "production_line VARCHAR(64) NOT NULL,"
+                   "plan_qty INT NOT NULL DEFAULT 0,"
+                   "update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
+                   ")")) {
+        qDebug() << "assembly_plan累计托数表创建/检查成功";
+    } else {
+        qWarning() << "assembly_plan累计托数表创建失败:" << query.lastError().text();
+    }
     {
         QSqlQuery alterAssembly;
         if (!alterAssembly.exec("ALTER TABLE model_bindings ADD COLUMN assembly_number VARCHAR(255) NULL")) {
@@ -14117,6 +14134,65 @@ bool tcpClient::processVehiclePartsJson(const QJsonObject &obj)
  * @brief 处理服务端 assembly_plan（更新当前托数；plan_qty 较当前托数增加时才写入生产指示）
  * action=show, type=assembly_plan
  */
+void tcpClient::loadAssemblyPlanCountersFromDb()
+{
+    m_assemblyPlanLastPlanQtyByLine.clear();
+    QSqlDatabase db = QSqlDatabase::database();
+    if (!db.isOpen()) {
+        appendToLog(QStringLiteral("数据库未打开，无法恢复 assembly_plan 累计托数"), true);
+        return;
+    }
+
+    QSqlQuery query(db);
+    if (!query.exec(QStringLiteral(
+            "SELECT plan_key, plan_qty FROM assembly_plan_counters"))) {
+        appendToLog(QStringLiteral("恢复 assembly_plan 累计托数失败: %1")
+                        .arg(query.lastError().text()), true);
+        return;
+    }
+
+    int loaded = 0;
+    while (query.next()) {
+        const QString key = query.value(0).toString();
+        if (key.isEmpty()) {
+            continue;
+        }
+        m_assemblyPlanLastPlanQtyByLine.insert(key, qMax(0, query.value(1).toInt()));
+        ++loaded;
+    }
+    appendToLog(QStringLiteral("已从数据库恢复 assembly_plan 累计托数 %1 条").arg(loaded), false);
+}
+
+bool tcpClient::saveAssemblyPlanCounter(const QString &key, const QString &vehicleCode,
+                                        const QString &vehiclePartName,
+                                        const QString &productionLine, int planQty)
+{
+    QSqlDatabase db = QSqlDatabase::database();
+    if (!db.isOpen() || key.isEmpty() || vehiclePartName.isEmpty()) {
+        return false;
+    }
+
+    QSqlQuery query(db);
+    query.prepare(QStringLiteral(
+        "INSERT INTO assembly_plan_counters "
+        "(plan_key, vehicle_code, vehicle_part_name, production_line, plan_qty, update_time) "
+        "VALUES (?, ?, ?, ?, ?, NOW()) "
+        "ON DUPLICATE KEY UPDATE vehicle_code=VALUES(vehicle_code), "
+        "vehicle_part_name=VALUES(vehicle_part_name), production_line=VALUES(production_line), "
+        "plan_qty=VALUES(plan_qty), update_time=NOW()"));
+    query.addBindValue(key);
+    query.addBindValue(vehicleCode.isEmpty() ? QVariant() : QVariant(vehicleCode));
+    query.addBindValue(vehiclePartName);
+    query.addBindValue(productionLine);
+    query.addBindValue(qMax(0, planQty));
+    if (!query.exec()) {
+        appendToLog(QStringLiteral("保存 assembly_plan 累计托数失败（键=%1，数量=%2）: %3")
+                        .arg(key).arg(planQty).arg(query.lastError().text()), true);
+        return false;
+    }
+    return true;
+}
+
 bool tcpClient::processAssemblyPlanJson(const QJsonObject &obj)
 {
     const QJsonArray data = obj.value(QStringLiteral("data")).toArray();
@@ -14200,8 +14276,33 @@ bool tcpClient::processAssemblyPlanJson(const QJsonObject &obj)
 
         if (oldCount < 0) {
             m_assemblyPlanLastPlanQtyByLine[lineKey] = newCount;
+            saveAssemblyPlanCounter(lineKey, entry.vehicleCode, entry.vehiclePartName,
+                                    entry.productionLine, newCount);
             baselineModelsLog << QStringLiteral("%1[%2]=%3")
                                      .arg(entry.vehiclePartName, entry.productionLine)
+                                     .arg(newCount);
+            continue;
+        }
+
+        // 服务端按班次将累计托数归零：更新基准但不生成负数增量。
+        if (newCount == 0 && oldCount > 0) {
+            m_assemblyPlanLastPlanQtyByLine[lineKey] = 0;
+            saveAssemblyPlanCounter(lineKey, entry.vehicleCode, entry.vehiclePartName,
+                                    entry.productionLine, 0);
+            baselineModelsLog << QStringLiteral("%1[%2]按班次归零(%3→0)")
+                                     .arg(entry.vehiclePartName, entry.productionLine)
+                                     .arg(oldCount);
+            continue;
+        }
+
+        // 非零回退也不应产生负数生产指示；将服务端当前值作为新的基准。
+        if (newCount < oldCount) {
+            m_assemblyPlanLastPlanQtyByLine[lineKey] = newCount;
+            saveAssemblyPlanCounter(lineKey, entry.vehicleCode, entry.vehiclePartName,
+                                    entry.productionLine, newCount);
+            baselineModelsLog << QStringLiteral("%1[%2]托数回退(%3→%4)，已重置基准")
+                                     .arg(entry.vehiclePartName, entry.productionLine)
+                                     .arg(oldCount)
                                      .arg(newCount);
             continue;
         }
@@ -14222,6 +14323,8 @@ bool tcpClient::processAssemblyPlanJson(const QJsonObject &obj)
         }
 
         m_assemblyPlanLastPlanQtyByLine[lineKey] = newCount;
+        saveAssemblyPlanCounter(lineKey, entry.vehicleCode, entry.vehiclePartName,
+                                entry.productionLine, newCount);
     }
 
     if (!appendedInstructionNames.isEmpty()) {
