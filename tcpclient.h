@@ -114,6 +114,7 @@ private slots:
     void onTablePageClicked();      ///< 切换到表格界面
     void onVisualizationPageClicked(); ///< 切换到可视化记录界面
     void onProjectGroupPageClicked(); ///< 切换到各车型搬运数据界面
+    void onModelSummaryPageClicked(); ///< 打开车型汇总界面
     void onProductionInstructionComparePageClicked(); ///< 切换到生产指示对比界面
     void onProductionInstructionHistoryRecordClicked(); ///< 打开生产指示历史记录界面
     void onProductionInstructionRealtimeRecordClicked(); ///< 打开生产指示实时记录界面
@@ -506,6 +507,7 @@ private:
     QPushButton* pushButtonVisualizationPage; ///< 可视化记录页面按钮
     QWidget* visualizationPage; ///< 可视化记录页面
     QPushButton* pushButtonProjectGroupPage; ///< 各车型搬运数据页面按钮
+    QPushButton* pushButtonModelSummaryPage; ///< 车型汇总按钮
     QWidget* projectGroupPage; ///< 各车型搬运数据页面
     QGridLayout* projectGroupRealOutCardsLayout; ///< 左侧实件（实托盘搬出）卡片网格（每行3个）
     QGridLayout* projectGroupEmptyInCardsLayout; ///< 右侧空托盘搬入卡片网格（每行3个）

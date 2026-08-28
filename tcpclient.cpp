@@ -543,6 +543,7 @@ tcpClient::tcpClient(QWidget *parent)
     , emptyTrayInTableWidget(nullptr)
     , emptyTrayOutTableWidget(nullptr)
     , pushButtonProjectGroupPage(nullptr)
+    , pushButtonModelSummaryPage(nullptr)
     , projectGroupPage(nullptr)
     , projectGroupRealOutCardsLayout(nullptr)
     , projectGroupEmptyInCardsLayout(nullptr)
@@ -911,6 +912,15 @@ void tcpClient::setupUI()
     
     // 将各车型搬运数据按钮插入到可视化记录按钮之后（索引4，因为插入了当前班次表格）
     ui->horizontalLayout_4->insertWidget(4, pushButtonProjectGroupPage);
+
+    // 车型汇总作为数据表格页面的操作按钮，点击后打开汇总窗口。
+    pushButtonModelSummaryPage = new QPushButton(QStringLiteral("车型汇总"), this);
+    pushButtonModelSummaryPage->setObjectName(QStringLiteral("pushButtonModelSummaryPage"));
+    // horizontalLayout_5 的第3项是伸缩器，插入其前面即可紧邻“导出数据”。
+    ui->horizontalLayout_5->insertWidget(3, pushButtonModelSummaryPage);
+    connect(pushButtonModelSummaryPage, &QPushButton::clicked, this,
+            &tcpClient::onModelSummaryPageClicked);
+
     
     // 隐藏兼容按钮用于旧页面切换代码，主界面不再提供总成指示表入口。
     pushButtonAssemblyIndicatorPage = new QPushButton(this);
@@ -2123,6 +2133,113 @@ void tcpClient::setupTable()
         appendToLog("数据表格已设置为只读模式，防止数据被误修改");
         appendToLog("点击表头可进行筛选操作");
     });
+
+/* SUMMARY_BLOCK_REMOVED */
+    if (false) {
+    QGroupBox *summaryGroup = new QGroupBox(QStringLiteral("车型汇总"), ui->tablePage);
+    summaryGroup->setMaximumHeight(320);
+    QVBoxLayout *summaryLayout = new QVBoxLayout(summaryGroup);
+    QHBoxLayout *summaryFilterLayout = new QHBoxLayout();
+    summaryFilterLayout->addWidget(new QLabel(QStringLiteral("类型："), summaryGroup));
+    QComboBox *summaryStatus = new QComboBox(summaryGroup);
+    summaryStatus->addItem(QStringLiteral("实托盘搬出"), QStringLiteral("实托盘搬出"));
+    summaryStatus->addItem(QStringLiteral("空托盘搬入"), QStringLiteral("空托盘搬入"));
+    summaryFilterLayout->addWidget(summaryStatus);
+    summaryFilterLayout->addWidget(new QLabel(QStringLiteral("从："), summaryGroup));
+    QDateEdit *summaryStart = new QDateEdit(QDate::currentDate(), summaryGroup);
+    summaryStart->setCalendarPopup(true);
+    summaryFilterLayout->addWidget(summaryStart);
+    summaryFilterLayout->addWidget(new QLabel(QStringLiteral("到："), summaryGroup));
+    QDateEdit *summaryEnd = new QDateEdit(QDate::currentDate(), summaryGroup);
+    summaryEnd->setCalendarPopup(true);
+    summaryFilterLayout->addWidget(summaryEnd);
+    QPushButton *summaryToday = new QPushButton(QStringLiteral("今天"), summaryGroup);
+    QPushButton *summaryYesterday = new QPushButton(QStringLiteral("昨天"), summaryGroup);
+    QPushButton *summaryWeek = new QPushButton(QStringLiteral("近7天"), summaryGroup);
+    QPushButton *summaryMonth = new QPushButton(QStringLiteral("近30天"), summaryGroup);
+    QPushButton *summaryThisMonth = new QPushButton(QStringLiteral("本月"), summaryGroup);
+    for (QPushButton *button : {summaryToday, summaryYesterday, summaryWeek, summaryMonth, summaryThisMonth}) {
+        summaryFilterLayout->addWidget(button);
+    }
+    QPushButton *summaryQuery = new QPushButton(QStringLiteral("查询"), summaryGroup);
+    summaryFilterLayout->addWidget(summaryQuery);
+    summaryLayout->addLayout(summaryFilterLayout);
+
+    QTableWidget *summaryTable = new QTableWidget(summaryGroup);
+    summaryTable->setColumnCount(2);
+    summaryTable->setHorizontalHeaderLabels(QStringList() << QStringLiteral("车型") << QStringLiteral("数量"));
+    summaryTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    summaryTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    summaryTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    summaryTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    summaryTable->setMinimumHeight(150);
+    summaryLayout->addWidget(summaryTable);
+    QLabel *summaryTotal = new QLabel(summaryGroup);
+    summaryTotal->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    summaryLayout->addWidget(summaryTotal);
+    ui->verticalLayout_5->addWidget(summaryGroup);
+
+    const auto refreshSummary = [=]() {
+        summaryTable->setRowCount(0);
+        const QDate startDate = summaryStart->date();
+        const QDate endDate = summaryEnd->date();
+        if (startDate > endDate) {
+            summaryTotal->setText(QStringLiteral("开始日期不能晚于结束日期"));
+            return;
+        }
+        QSqlDatabase db = QSqlDatabase::database();
+        if (!db.isOpen()) {
+            summaryTotal->setText(QStringLiteral("数据库未打开"));
+            return;
+        }
+        QSqlQuery query(db);
+        query.prepare(QStringLiteral(
+            "SELECT model_name, COUNT(*) FROM data_records "
+            "WHERE status = ? AND time >= ? AND time < ? "
+            "GROUP BY model_name ORDER BY COUNT(*) DESC, model_name ASC"));
+        query.addBindValue(summaryStatus->currentData().toString());
+        query.addBindValue(startDate.toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral(" 00:00:00"));
+        query.addBindValue(endDate.addDays(1).toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral(" 00:00:00"));
+        if (!query.exec()) {
+            summaryTotal->setText(QStringLiteral("查询失败：%1").arg(query.lastError().text()));
+            return;
+        }
+        int total = 0;
+        while (query.next()) {
+            const QString model = query.value(0).toString().trimmed();
+            if (model.isEmpty()) {
+                continue;
+            }
+            const int count = query.value(1).toInt();
+            const int row = summaryTable->rowCount();
+            summaryTable->insertRow(row);
+            summaryTable->setItem(row, 0, new QTableWidgetItem(model));
+            summaryTable->setItem(row, 1, new QTableWidgetItem(QString::number(count)));
+            total += count;
+        }
+        summaryTotal->setText(QStringLiteral("合计：%1 条记录").arg(total));
+    };
+    const auto setSummaryRange = [=](const QDate &start, const QDate &end) {
+        summaryStart->setDate(start);
+        summaryEnd->setDate(end);
+        refreshSummary();
+    };
+    connect(summaryToday, &QPushButton::clicked, this, [=]() { setSummaryRange(QDate::currentDate(), QDate::currentDate()); });
+    connect(summaryYesterday, &QPushButton::clicked, this, [=]() {
+        const QDate date = QDate::currentDate().addDays(-1);
+        setSummaryRange(date, date);
+    });
+    connect(summaryWeek, &QPushButton::clicked, this, [=]() { setSummaryRange(QDate::currentDate().addDays(-6), QDate::currentDate()); });
+    connect(summaryMonth, &QPushButton::clicked, this, [=]() { setSummaryRange(QDate::currentDate().addDays(-29), QDate::currentDate()); });
+    connect(summaryThisMonth, &QPushButton::clicked, this, [=]() {
+        const QDate today = QDate::currentDate();
+        setSummaryRange(QDate(today.year(), today.month(), 1), today);
+    });
+    connect(summaryQuery, &QPushButton::clicked, this, refreshSummary);
+    connect(summaryStatus, qOverload<int>(&QComboBox::currentIndexChanged), this, refreshSummary);
+    refreshSummary();
+    QTimer::singleShot(1000, summaryQuery, [summaryQuery]() { summaryQuery->click(); });
+    }
 }
 
 /**
@@ -6679,6 +6796,139 @@ void tcpClient::onProjectGroupPageClicked()
     
     // 刷新各车型搬运数据卡片
     updateProjectGroupStatistics();
+}
+
+void tcpClient::onModelSummaryPageClicked()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("车型汇总"));
+    dialog.setMinimumSize(760, 560);
+
+    QVBoxLayout *mainLayout = new QVBoxLayout(&dialog);
+    QHBoxLayout *filterLayout = new QHBoxLayout();
+    filterLayout->addWidget(new QLabel(QStringLiteral("统计类型："), &dialog));
+    QComboBox *statusCombo = new QComboBox(&dialog);
+    statusCombo->addItem(QStringLiteral("实托盘搬出"), QStringLiteral("实托盘搬出"));
+    statusCombo->addItem(QStringLiteral("空托盘搬入"), QStringLiteral("空托盘搬入"));
+    filterLayout->addWidget(statusCombo);
+    filterLayout->addWidget(new QLabel(QStringLiteral("开始日期："), &dialog));
+    QDateEdit *startDateEdit = new QDateEdit(QDate::currentDate(), &dialog);
+    startDateEdit->setCalendarPopup(true);
+    filterLayout->addWidget(startDateEdit);
+    filterLayout->addWidget(new QLabel(QStringLiteral("结束日期："), &dialog));
+    QDateEdit *endDateEdit = new QDateEdit(QDate::currentDate(), &dialog);
+    endDateEdit->setCalendarPopup(true);
+    filterLayout->addWidget(endDateEdit);
+    mainLayout->addLayout(filterLayout);
+
+    QHBoxLayout *quickLayout = new QHBoxLayout();
+    quickLayout->addWidget(new QLabel(QStringLiteral("快捷范围："), &dialog));
+    QPushButton *todayButton = new QPushButton(QStringLiteral("今天"), &dialog);
+    QPushButton *yesterdayButton = new QPushButton(QStringLiteral("昨天"), &dialog);
+    QPushButton *weekButton = new QPushButton(QStringLiteral("近7天"), &dialog);
+    QPushButton *monthButton = new QPushButton(QStringLiteral("近30天"), &dialog);
+    QPushButton *thisMonthButton = new QPushButton(QStringLiteral("本月"), &dialog);
+    for (QPushButton *button : {todayButton, yesterdayButton, weekButton, monthButton, thisMonthButton}) {
+        quickLayout->addWidget(button);
+    }
+    quickLayout->addStretch();
+    QPushButton *queryButton = new QPushButton(QStringLiteral("查询"), &dialog);
+    quickLayout->addWidget(queryButton);
+    mainLayout->addLayout(quickLayout);
+
+    QTableWidget *summaryTable = new QTableWidget(&dialog);
+    summaryTable->setColumnCount(3);
+    summaryTable->setHorizontalHeaderLabels(QStringList() << QStringLiteral("车型")
+                                                           << QStringLiteral("托数")
+                                                           << QStringLiteral("数量（件）"));
+    summaryTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    summaryTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    summaryTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    summaryTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    summaryTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    mainLayout->addWidget(summaryTable, 1);
+    QLabel *totalLabel = new QLabel(&dialog);
+    totalLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    mainLayout->addWidget(totalLabel);
+
+    const auto setRange = [=](const QDate &start, const QDate &end) {
+        startDateEdit->setDate(start);
+        endDateEdit->setDate(end);
+        queryButton->click();
+    };
+    connect(todayButton, &QPushButton::clicked, &dialog, [=]() {
+        setRange(QDate::currentDate(), QDate::currentDate());
+    });
+    connect(yesterdayButton, &QPushButton::clicked, &dialog, [=]() {
+        const QDate date = QDate::currentDate().addDays(-1);
+        setRange(date, date);
+    });
+    connect(weekButton, &QPushButton::clicked, &dialog, [=]() {
+        setRange(QDate::currentDate().addDays(-6), QDate::currentDate());
+    });
+    connect(monthButton, &QPushButton::clicked, &dialog, [=]() {
+        setRange(QDate::currentDate().addDays(-29), QDate::currentDate());
+    });
+    connect(thisMonthButton, &QPushButton::clicked, &dialog, [=]() {
+        const QDate today = QDate::currentDate();
+        setRange(QDate(today.year(), today.month(), 1), today);
+    });
+    connect(queryButton, &QPushButton::clicked, &dialog, [=]() {
+        summaryTable->setRowCount(0);
+        const QDate startDate = startDateEdit->date();
+        const QDate endDate = endDateEdit->date();
+        if (startDate > endDate) {
+            totalLabel->setText(QStringLiteral("开始日期不能晚于结束日期"));
+            return;
+        }
+        QSqlDatabase db = QSqlDatabase::database();
+        if (!db.isOpen()) {
+            totalLabel->setText(QStringLiteral("数据库未打开"));
+            return;
+        }
+        QSqlQuery query(db);
+        query.prepare(QStringLiteral(
+            "SELECT model_name, COUNT(*) FROM data_records "
+            "WHERE status = ? AND time >= ? AND time < ? "
+            "GROUP BY model_name ORDER BY COUNT(*) DESC, model_name ASC"));
+        query.addBindValue(statusCombo->currentData().toString());
+        query.addBindValue(startDate.toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral(" 00:00:00"));
+        query.addBindValue(endDate.addDays(1).toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral(" 00:00:00"));
+        if (!query.exec()) {
+            totalLabel->setText(QStringLiteral("查询失败：%1").arg(query.lastError().text()));
+            return;
+        }
+        QMap<QString, int> bindingCounts;
+        QSqlQuery bindingQuery(db);
+        if (bindingQuery.exec(QStringLiteral("SELECT model_name, count FROM model_bindings ORDER BY id ASC"))) {
+            while (bindingQuery.next()) {
+                const QString bindingModel = bindingQuery.value(0).toString().trimmed();
+                // 同一车型有多条绑定时，只采用绑定表中最前面的数量。
+                if (!bindingModel.isEmpty() && !bindingCounts.contains(bindingModel)) {
+                    bindingCounts.insert(bindingModel, bindingQuery.value(1).toInt());
+                }
+            }
+        }
+        int total = 0;
+        while (query.next()) {
+            const int row = summaryTable->rowCount();
+            const QString modelName = query.value(0).toString().trimmed();
+            if (modelName.isEmpty()) {
+                continue;
+            }
+            const int trayCount = query.value(1).toInt();
+            const int boundPartCount = bindingCounts.value(modelName, 0);
+            const int quantity = trayCount * boundPartCount;
+            summaryTable->insertRow(row);
+            summaryTable->setItem(row, 0, new QTableWidgetItem(modelName));
+            summaryTable->setItem(row, 1, new QTableWidgetItem(QString::number(trayCount)));
+            summaryTable->setItem(row, 2, new QTableWidgetItem(QString::number(quantity)));
+            total += quantity;
+        }
+        totalLabel->setText(QStringLiteral("合计：%1 件").arg(total));
+    });
+    queryButton->click();
+    dialog.exec();
 }
 
 /**
