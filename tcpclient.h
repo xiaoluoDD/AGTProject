@@ -34,6 +34,7 @@ class DataProcessWorker;
 #include <QPainter>
 #include <QSet>
 #include <QPair>
+#include <QPointer>
 
 // 前向声明
 class QTableWidgetItem;
@@ -43,6 +44,7 @@ class QComboBox;
 class QDateEdit;
 class QVBoxLayout;
 class QGridLayout;
+class QMessageBox;
 
 /**
  * @brief 自定义QHeaderView类，支持二级表头
@@ -275,8 +277,8 @@ private:
     void appendEmptyTrayReturnToInTransit(const QStringList &vehicles); ///< 右侧「空托盘返回」由PLC空托盘搬入写入
     void clearProductionInstructionServerRow(int row); ///< 清空生产指示指定工作行
     void clearProductionInstructionPlcWorkRow(int row); ///< 清空PLC指定工作行及对比状态
-    void saveProductionInstructionServerRowToHistory(int row); ///< 保存单行生产指示到历史
-    void saveProductionInstructionPlcRowToHistory(int row, int compareStatus); ///< 保存单行PLC到历史
+    bool saveProductionInstructionServerRowToHistory(int row); ///< 保存单行生产指示到历史
+    bool saveProductionInstructionPlcRowToHistory(int row, int compareStatus); ///< 保存单行PLC到历史
     void setProductionInstructionPlcInTransitCompareStatus(int row, int compareStatus); ///< 设置路上区对比颜色状态
     void shiftProductionInstructionPlcInTransitCompareStatusesUp(); ///< 路上区满时上移对比状态
     int productionInstructionPlcSourceCompareStatus(int sourceRow) const; ///< 读取工作行当前对比状态
@@ -291,11 +293,12 @@ private:
     void shiftProductionInstructionPlcWorkRowsUp(int fromRow); ///< PLC工作区从指定行起上移一行
     void refreshProductionInstructionServerConfirmButtonBindings(); ///< 刷新确认按钮与行号绑定
     QString resolveVehicleNameByModelCode(unsigned int modelCode) const; ///< 车型代码转名称
-    void compareProductionInstructionPlcWithEmptyTrayIn(const QStringList &plcModelNames); ///< PLC空托盘搬入三车型对比
+    void compareProductionInstructionPlcWithEmptyTrayIn(const QStringList &plcModelNames,
+                                                        bool bypassDuplicateCheck = false); ///< PLC空托盘搬入三车型对比；恢复队列时绕过实时防重复
     void onProductionInstructionPlcPauseClicked(); ///< 暂停/继续PLC车型对比
     void onProductionInstructionPlcExceptionClicked(); ///< 打开PLC车型异常处理
     void updateProductionInstructionPlcCompareState(); ///< 更新PLC车型对比状态显示
-    void saveProductionInstructionPlcPendingReportsToDb(); ///< 保存暂停期间PLC报文队列
+    bool saveProductionInstructionPlcPendingReportsToDb(bool manageTransaction = true); ///< 保存暂停期间PLC报文队列
     void loadProductionInstructionPlcPendingReportsFromDb(); ///< 加载暂停期间PLC报文队列
     void clearProductionInstructionServerTable(); ///< 清空左侧生产指示表格（保留序号与确认按钮）
     void clearProductionInstructionPlcTable(); ///< 清空PLC空托盘表格
@@ -304,7 +307,7 @@ private:
     void archiveProductionInstructionErrorsTable(bool autoTriggered); ///< 保存历史并清空报错记录表
     void archiveReadyProductionInstructionRowsToHistory(); ///< 保存已确认且已对比的工作行到历史
     void saveProductionInstructionServerToHistory(); ///< 保存生产指示到历史记录
-    void saveProductionInstructionPlcToHistory(); ///< 保存PLC空托盘到历史记录
+    bool saveProductionInstructionPlcToHistory(); ///< 保存PLC空托盘到历史记录
     void saveProductionInstructionErrorsToHistory(); ///< 保存报错记录到历史记录
     void clearProductionInstructionErrorTable(); ///< 清空报错记录表格
     bool isProductionInstructionServerTableFull() const; ///< 生产指示表是否已无空位
@@ -320,9 +323,9 @@ private:
                                                     bool appendToProductionInstructionTable = true); ///< 托数变化写入生产指示，返回本次写入的车型名列表
     void syncModelBindingLastPalletCountsFromUi(); ///< 从车型绑定界面同步上次托数
     bool areAllModelBindingPalletCountsZero() const; ///< 是否所有车型当前托数均为0
-    void saveProductionInstructionServerToDb(); ///< 保存生产指示（服务端）到数据库
+    bool saveProductionInstructionServerToDb(bool manageTransaction = true); ///< 保存生产指示（服务端）到数据库；可加入调用方事务
     void loadProductionInstructionServerFromDb(); ///< 从数据库加载生产指示（服务端）
-    void saveProductionInstructionPlcToDb(); ///< 保存空托盘车型（PLC）到数据库
+    bool saveProductionInstructionPlcToDb(bool manageTransaction = true); ///< 保存空托盘车型（PLC）到数据库
     void loadProductionInstructionPlcFromDb(); ///< 从数据库加载空托盘车型（PLC）
     void saveProductionInstructionErrorsToDb(); ///< 保存报错记录到数据库
     void loadProductionInstructionErrorsFromDb(); ///< 从数据库加载报错记录
@@ -488,6 +491,7 @@ private:
     QTimer *m_serverHeartbeatTimer;     ///< 服务端心跳定时器（每30秒发送ping）
     QTimer *m_serverHeartbeatPongTimer; ///< 服务端心跳应答超时定时器（重发3次无应答则弹窗）
     int m_serverHeartbeatRetryCount;    ///< 服务端心跳重发次数（收到pong时清零）
+    QPointer<QMessageBox> m_serverCommunicationWarningDialog; ///< 单例非模态通讯超时提示，防止重复堆叠
     QTimer *m_currentShiftTableDailyClearTimer; ///< 当前班次表格每日清空定时器（每分钟检查一次，凌晨6点清空）
     QTimer *m_projectGroupShiftAutoResetTimer; ///< 工程组记录界面班次自动恢复定时器（1分钟后恢复）
     bool m_isConnected;           ///< PLC连接状态标志

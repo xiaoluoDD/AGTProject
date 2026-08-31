@@ -2990,15 +2990,15 @@ void tcpClient::clearProductionInstructionPlcWorkRow(int row)
     refreshPlcMappingDisplay(m_productionInstructionPlcTable, row);
 }
 
-void tcpClient::saveProductionInstructionServerRowToHistory(int row)
+bool tcpClient::saveProductionInstructionServerRowToHistory(int row)
 {
     if (!m_productionInstructionServerTable || row < ProductionInstructionColumn::kDataStartRow) {
-        return;
+        return false;
     }
 
     QSqlDatabase db = QSqlDatabase::database();
     if (!db.isOpen()) {
-        return;
+        return false;
     }
 
     auto cellText = [this, row](int col) {
@@ -3010,7 +3010,7 @@ void tcpClient::saveProductionInstructionServerRowToHistory(int row)
     const QString v2 = cellText(ProductionInstructionColumn::kVehicle2);
     const QString v3 = cellText(ProductionInstructionColumn::kVehicle3);
     if (v1.isEmpty() && v2.isEmpty() && v3.isEmpty()) {
-        return;
+        return false;
     }
 
     const QString archiveTime =
@@ -3033,18 +3033,20 @@ void tcpClient::saveProductionInstructionServerRowToHistory(int row)
                        .arg(row + 1)
                        .arg(query.lastError().text()),
                    true);
+        return false;
     }
+    return true;
 }
 
-void tcpClient::saveProductionInstructionPlcRowToHistory(int row, int compareStatus)
+bool tcpClient::saveProductionInstructionPlcRowToHistory(int row, int compareStatus)
 {
     if (!m_productionInstructionPlcTable || row < ProductionInstructionColumn::kDataStartRow) {
-        return;
+        return false;
     }
 
     QSqlDatabase db = QSqlDatabase::database();
     if (!db.isOpen()) {
-        return;
+        return false;
     }
 
     auto cellText = [this, row](int col) {
@@ -3056,7 +3058,7 @@ void tcpClient::saveProductionInstructionPlcRowToHistory(int row, int compareSta
     const QString v2 = cellText(ProductionInstructionColumn::kPlcVehicle2);
     const QString v3 = cellText(ProductionInstructionColumn::kPlcVehicle3);
     if (v1.isEmpty() && v2.isEmpty() && v3.isEmpty()) {
-        return;
+        return false;
     }
 
     const QString archiveTime =
@@ -3090,7 +3092,9 @@ void tcpClient::saveProductionInstructionPlcRowToHistory(int row, int compareSta
                        .arg(row + 1)
                        .arg(query.lastError().text()),
                    true);
+        return false;
     }
+    return true;
 }
 
 void tcpClient::setProductionInstructionPlcInTransitCompareStatus(int row, int compareStatus)
@@ -3427,17 +3431,14 @@ QString tcpClient::resolveVehicleNameByModelCode(unsigned int modelCode) const
     return QString();
 }
 
-void tcpClient::compareProductionInstructionPlcWithEmptyTrayIn(const QStringList &plcModelNames)
+void tcpClient::compareProductionInstructionPlcWithEmptyTrayIn(const QStringList &plcModelNames,
+                                                               bool bypassDuplicateCheck)
 {
     if (!m_productionInstructionPlcTable || plcModelNames.size() != 3) {
         return;
     }
 
     if (m_productionInstructionPlcComparePaused) {
-        if (m_productionInstructionPlcPendingReports.size() >= 100) {
-            m_productionInstructionPlcPendingReports.removeFirst();
-            appendToLog(QStringLiteral("生产指示对比：暂停期间待处理PLC报文超过100条，已丢弃最早一条"), true);
-        }
         m_productionInstructionPlcPendingReports.append(plcModelNames);
         saveProductionInstructionPlcPendingReportsToDb();
         updateProductionInstructionPlcCompareState();
@@ -3450,7 +3451,8 @@ void tcpClient::compareProductionInstructionPlcWithEmptyTrayIn(const QStringList
     // PLC可能在同一搬运动作中重复发送相同三车型报文，一次重发不能再次消耗黄色行。
     const QString compareSignature = plcModelNames.join(QStringLiteral("\x1f"));
     const QDateTime now = QDateTime::currentDateTime();
-    if (compareSignature == m_lastProductionInstructionCompareSignature
+    if (!bypassDuplicateCheck
+        && compareSignature == m_lastProductionInstructionCompareSignature
         && m_lastProductionInstructionCompareTime.isValid()
         && m_lastProductionInstructionCompareTime.msecsTo(now) <= 5000) {
         appendToLog(QStringLiteral("生产指示对比：忽略5秒内重复的空托盘三车型报文（%1 / %2 / %3）")
@@ -3458,8 +3460,12 @@ void tcpClient::compareProductionInstructionPlcWithEmptyTrayIn(const QStringList
                     false);
         return;
     }
-    m_lastProductionInstructionCompareSignature = compareSignature;
-    m_lastProductionInstructionCompareTime = now;
+    // 只有实时PLC报文参与5秒防重复。数据库/内存队列中的报文已经是独立接收记录，
+    // 恢复处理时即使车型组合相同也必须逐条消费，不能被实时防重复误删。
+    if (!bypassDuplicateCheck) {
+        m_lastProductionInstructionCompareSignature = compareSignature;
+        m_lastProductionInstructionCompareTime = now;
+    }
 
     int targetRow = -1;
     const int rowCount = m_productionInstructionPlcTable->rowCount();
@@ -3485,11 +3491,17 @@ void tcpClient::compareProductionInstructionPlcWithEmptyTrayIn(const QStringList
         }
     }
     if (targetRow < 0) {
-        appendToLog(QStringLiteral("生产指示对比：收到空托盘搬入三车型，但无待对比的黄色行（%1 / %2 / %3）")
+        // 没有黄色行不代表报文无效。将其放回持久化待处理队列，供后续新增
+        // 黄色行时自动处理，或由现场人员在异常处理界面人工选择。
+        m_productionInstructionPlcPendingReports.append(plcModelNames);
+        saveProductionInstructionPlcPendingReportsToDb();
+        updateProductionInstructionPlcCompareState();
+        appendToLog(QStringLiteral("生产指示对比：收到空托盘搬入三车型，但无待对比的黄色行，已持久化暂存（待处理%1条：%2 / %3 / %4）")
+                        .arg(m_productionInstructionPlcPendingReports.size())
                         .arg(plcModelNames.value(0))
                         .arg(plcModelNames.value(1))
                         .arg(plcModelNames.value(2)),
-                    true);
+                    false);
         return;
     }
 
@@ -3582,7 +3594,7 @@ void tcpClient::onProductionInstructionPlcPauseClicked()
                     .arg(pendingReports.size()),
                 false);
     for (const QStringList &report : pendingReports) {
-        compareProductionInstructionPlcWithEmptyTrayIn(report);
+        compareProductionInstructionPlcWithEmptyTrayIn(report, true);
     }
     updateProductionInstructionPlcCompareState();
 }
@@ -3593,7 +3605,10 @@ void tcpClient::updateProductionInstructionPlcCompareState()
         const QString stateText = m_productionInstructionPlcComparePaused
                                        ? QStringLiteral("状态：已暂停（待处理%1条）")
                                              .arg(m_productionInstructionPlcPendingReports.size())
-                                       : QStringLiteral("状态：自动运行");
+                                       : (m_productionInstructionPlcPendingReports.isEmpty()
+                                              ? QStringLiteral("状态：自动运行")
+                                              : QStringLiteral("状态：自动运行（待处理%1条）")
+                                                    .arg(m_productionInstructionPlcPendingReports.size()));
         m_productionInstructionPlcCompareStateLabel->setText(stateText);
         m_productionInstructionPlcCompareStateLabel->setStyleSheet(
             m_productionInstructionPlcComparePaused
@@ -3783,6 +3798,8 @@ void tcpClient::onProductionInstructionPlcExceptionClicked()
             return;
         }
         const QStringList selectedReport = m_productionInstructionPlcPendingReports.takeAt(selected);
+        const int preservedExceptionRow = m_productionInstructionPlcExceptionRow;
+        const QStringList preservedExceptionReport = m_productionInstructionPlcExceptionReport;
         // 这里只处理选中的后续报文，当前异常报文和异常计划行必须保留，
         // 由现场人员随后使用“人工确认/作废/跳过”等当前报文操作处理。
         m_productionInstructionPlcForcedCompareRow = targetRow;
@@ -3791,13 +3808,40 @@ void tcpClient::onProductionInstructionPlcExceptionClicked()
         m_lastProductionInstructionCompareTime = QDateTime();
         saveProductionInstructionPlcPendingReportsToDb();
         updateProductionInstructionPlcCompareState();
-        compareProductionInstructionPlcWithEmptyTrayIn(selectedReport);
-        // 当前异常尚未处理，处理后续报文不能把整体状态恢复为自动运行。
-        if (m_productionInstructionPlcExceptionRow >= ProductionInstructionColumn::kDataStartRow
-            && m_productionInstructionPlcExceptionReport.size() == 3) {
-            m_productionInstructionPlcComparePaused = true;
+        compareProductionInstructionPlcWithEmptyTrayIn(selectedReport, true);
+
+        const bool selectedReportFailed =
+            m_productionInstructionPlcExceptionRow != preservedExceptionRow
+            || m_productionInstructionPlcExceptionReport != preservedExceptionReport;
+        if (selectedReportFailed) {
+            // 后续报文失败不能取代当前异常。撤销通用失败函数对目标行和
+            // 当前异常上下文的修改，将报文放回原位置等待后续人工处理。
+            const int failedRow = m_productionInstructionPlcExceptionRow;
+            if (failedRow >= ProductionInstructionColumn::kDataStartRow
+                && failedRow < m_productionInstructionPlcTable->rowCount()) {
+                m_productionInstructionPlcMatchFailedRows.remove(failedRow);
+                m_productionInstructionPlcPendingCompareRows.insert(failedRow);
+                applyProductionInstructionPlcRowStatus(failedRow);
+            }
+            const int restoreIndex = qBound(0, selected,
+                                            m_productionInstructionPlcPendingReports.size());
+            m_productionInstructionPlcPendingReports.insert(restoreIndex, selectedReport);
+            appendToLog(QStringLiteral("生产指示对比：选中的后续PLC报文对比失败，已保留原当前异常，并将该报文放回待处理队列"),
+                        true);
         }
+
+        // 后续报文成功时目标行会被上移删除；如果它位于原异常行之前，
+        // 原异常行的实际行号也要同步减一。失败时没有上移，保持原行号。
+        int restoredExceptionRow = preservedExceptionRow;
+        if (!selectedReportFailed && targetRow < preservedExceptionRow) {
+            --restoredExceptionRow;
+        }
+        // 无论后续报文成功或失败，当前异常A都必须继续作为唯一活动异常。
+        m_productionInstructionPlcExceptionRow = restoredExceptionRow;
+        m_productionInstructionPlcExceptionReport = preservedExceptionReport;
+        m_productionInstructionPlcComparePaused = true;
         saveProductionInstructionPlcPendingReportsToDb();
+        saveProductionInstructionPlcToDb();
         updateProductionInstructionPlcCompareState();
     } else if (selectedActionButton == manualPassButton) {
         if (!showPasswordDialog(QStringLiteral("密码验证"),
@@ -3844,12 +3888,12 @@ void tcpClient::onProductionInstructionPlcExceptionClicked()
         // 当前报文优先重比；随后再处理暂停期间收到的报文。
         m_productionInstructionPlcComparePaused = false;
         updateProductionInstructionPlcCompareState();
-        compareProductionInstructionPlcWithEmptyTrayIn(retryReport);
+        compareProductionInstructionPlcWithEmptyTrayIn(retryReport, true);
         const QVector<QStringList> pendingReports = m_productionInstructionPlcPendingReports;
         m_productionInstructionPlcPendingReports.clear();
         saveProductionInstructionPlcPendingReportsToDb();
         for (const QStringList &report : pendingReports) {
-            compareProductionInstructionPlcWithEmptyTrayIn(report);
+            compareProductionInstructionPlcWithEmptyTrayIn(report, true);
         }
         updateProductionInstructionPlcCompareState();
     } else if (selectedActionButton == manageReportsButton) {
@@ -3921,7 +3965,7 @@ void tcpClient::onProductionInstructionPlcExceptionClicked()
                 m_productionInstructionPlcComparePaused = false;
                 saveProductionInstructionPlcPendingReportsToDb();
                 updateProductionInstructionPlcCompareState();
-                compareProductionInstructionPlcWithEmptyTrayIn(selectedReport);
+                compareProductionInstructionPlcWithEmptyTrayIn(selectedReport, true);
                 saveProductionInstructionPlcPendingReportsToDb();
             }
         }
@@ -3954,7 +3998,7 @@ void tcpClient::onProductionInstructionPlcExceptionClicked()
         m_productionInstructionPlcPendingReports.clear();
         saveProductionInstructionPlcPendingReportsToDb();
         for (const QStringList &report : pendingReports) {
-            compareProductionInstructionPlcWithEmptyTrayIn(report);
+            compareProductionInstructionPlcWithEmptyTrayIn(report, true);
         }
         updateProductionInstructionPlcCompareState();
     } else if (selectedActionButton == discardButton) {
@@ -3977,22 +4021,31 @@ void tcpClient::onProductionInstructionPlcExceptionClicked()
         m_productionInstructionPlcPendingReports.clear();
         saveProductionInstructionPlcPendingReportsToDb();
         for (const QStringList &report : pendingReports) {
-            compareProductionInstructionPlcWithEmptyTrayIn(report);
+            compareProductionInstructionPlcWithEmptyTrayIn(report, true);
         }
         updateProductionInstructionPlcCompareState();
     }
 }
 
-void tcpClient::saveProductionInstructionPlcPendingReportsToDb()
+bool tcpClient::saveProductionInstructionPlcPendingReportsToDb(bool manageTransaction)
 {
     QSqlDatabase db = QSqlDatabase::database();
     if (!db.isOpen()) {
-        return;
+        return false;
+    }
+    if (manageTransaction && !db.transaction()) {
+        appendToLog(QStringLiteral("生产指示对比：开启待处理PLC报文保存事务失败: %1")
+                        .arg(db.lastError().text()),
+                    true);
+        return false;
     }
     QSqlQuery clearQuery(db);
     if (!clearQuery.exec(QStringLiteral("DELETE FROM production_instruction_plc_pending_reports"))) {
         appendToLog(QStringLiteral("生产指示对比：清理待处理PLC报文失败: %1").arg(clearQuery.lastError().text()), true);
-        return;
+        if (manageTransaction) {
+            db.rollback();
+        }
+        return false;
     }
     QSqlQuery insertQuery(db);
     insertQuery.prepare(QStringLiteral(
@@ -4009,6 +4062,10 @@ void tcpClient::saveProductionInstructionPlcPendingReportsToDb()
         insertQuery.addBindValue(m_productionInstructionPlcExceptionRow);
         if (!insertQuery.exec()) {
             appendToLog(QStringLiteral("生产指示对比：保存当前异常PLC报文失败: %1").arg(insertQuery.lastError().text()), true);
+            if (manageTransaction) {
+                db.rollback();
+            }
+            return false;
         }
     }
     for (const QStringList &report : m_productionInstructionPlcPendingReports) {
@@ -4027,8 +4084,24 @@ void tcpClient::saveProductionInstructionPlcPendingReportsToDb()
         insertQuery.addBindValue(QStringLiteral("queued"));
         insertQuery.addBindValue(0);
         insertQuery.addBindValue(QVariant());
-        insertQuery.exec();
+        if (!insertQuery.exec()) {
+            appendToLog(QStringLiteral("生产指示对比：保存待处理PLC报文失败: %1")
+                            .arg(insertQuery.lastError().text()),
+                        true);
+            if (manageTransaction) {
+                db.rollback();
+            }
+            return false;
+        }
     }
+    if (manageTransaction && !db.commit()) {
+        appendToLog(QStringLiteral("生产指示对比：提交待处理PLC报文保存事务失败: %1")
+                        .arg(db.lastError().text()),
+                    true);
+        db.rollback();
+        return false;
+    }
+    return true;
 }
 
 void tcpClient::loadProductionInstructionPlcPendingReportsFromDb()
@@ -4136,6 +4209,19 @@ void tcpClient::onProductionInstructionServerRowConfirmed(int row)
                     .arg(names.value(1, QString()))
                     .arg(names.value(2, QString())),
                 false);
+
+    // 新增黄色待对比行后，优先恢复最早暂存的PLC报文。一次只取一条，
+    // 若仍无可用行，对比函数会将该报文重新持久化入队，不会形成循环或丢失。
+    if (!m_productionInstructionPlcComparePaused
+        && m_productionInstructionPlcExceptionReport.isEmpty()
+        && !m_productionInstructionPlcPendingReports.isEmpty()) {
+        const QStringList pendingReport = m_productionInstructionPlcPendingReports.takeFirst();
+        saveProductionInstructionPlcPendingReportsToDb();
+        appendToLog(QStringLiteral("生产指示对比：新增待对比行，自动恢复最早一条暂存PLC报文（剩余%1条）")
+                        .arg(m_productionInstructionPlcPendingReports.size()),
+                    false);
+        compareProductionInstructionPlcWithEmptyTrayIn(pendingReport, true);
+    }
 }
 
 void tcpClient::onProductionInstructionServerCellDoubleClicked(int row, int column)
@@ -4655,8 +4741,34 @@ void tcpClient::onProductionInstructionPlcWorkClearClicked()
         != QMessageBox::Yes) {
         return;
     }
+
+    QSqlDatabase db = QSqlDatabase::database();
+    bool transactionStarted = db.isOpen() && db.transaction();
+    if (!transactionStarted && db.isOpen()) {
+        // 默认连接若残留了上一次未结束事务，先回滚后重试一次。
+        db.rollback();
+        transactionStarted = db.transaction();
+    }
+    if (!db.isOpen()) {
+        appendToLog(QStringLiteral("清空空托盘车型失败：数据库未连接"), true);
+        return;
+    }
+    if (!transactionStarted) {
+        appendToLog(QStringLiteral("清空空托盘车型：数据库当前无法开启事务，改用自动提交方式执行"), true);
+    }
     clearProductionInstructionPlcTable();
-    saveProductionInstructionPlcToDb();
+    const bool saved = saveProductionInstructionPlcToDb(false)
+                       && saveProductionInstructionPlcPendingReportsToDb(false);
+    const bool committed = !transactionStarted || db.commit();
+    if (!saved || !committed) {
+        if (transactionStarted) {
+            db.rollback();
+        }
+        loadProductionInstructionPlcFromDb();
+        loadProductionInstructionPlcPendingReportsFromDb();
+        appendToLog(QStringLiteral("清空空托盘车型失败，工作表和待处理报文均已恢复"), true);
+        return;
+    }
     appendToLog(QStringLiteral("已清空空托盘车型工作区全部产线与车型，并同步清空数据表"), false);
 }
 
@@ -4845,15 +4957,15 @@ void tcpClient::saveProductionInstructionServerToHistory()
     }
 }
 
-void tcpClient::saveProductionInstructionPlcToHistory()
+bool tcpClient::saveProductionInstructionPlcToHistory()
 {
     if (!m_productionInstructionPlcTable) {
-        return;
+        return false;
     }
 
     QSqlDatabase db = QSqlDatabase::database();
     if (!db.isOpen()) {
-        return;
+        return false;
     }
 
     const QString archiveTime =
@@ -4904,7 +5016,7 @@ void tcpClient::saveProductionInstructionPlcToHistory()
                             .arg(row + 1)
                             .arg(query.lastError().text()),
                         true);
-            return;
+            return false;
         }
         ++savedCount;
     }
@@ -4915,6 +5027,7 @@ void tcpClient::saveProductionInstructionPlcToHistory()
                         .arg(archiveTime),
                     false);
     }
+    return true;
 }
 
 void tcpClient::saveProductionInstructionErrorsToHistory()
@@ -4984,89 +5097,131 @@ void tcpClient::archiveReadyProductionInstructionRowsToHistory()
         return;
     }
 
-    auto serverRowHasData = [this](int row) -> bool {
-        for (int col = ProductionInstructionColumn::kVehicleFirst; col <= ProductionInstructionColumn::kVehicleLast;
-             ++col) {
-            QTableWidgetItem *item = m_productionInstructionServerTable->item(row, col);
-            if (item && !item->text().trimmed().isEmpty()) {
-                return true;
-            }
-        }
-        return false;
-    };
-
-    // 以右侧已对比行为准，通过映射列定位左侧行
-    struct EligiblePair {
+    // 保存规则：黄色待对比行必须保留；其余有车型数据的右侧行均可归档。
+    // 手动行没有左侧映射，也要能够独立进入PLC历史并从工作区清除。
+    struct EligibleRow {
         int plcRow = -1;
         int compareStatus = 0;
     };
-    QVector<EligiblePair> eligiblePairs;
+    QVector<EligibleRow> eligibleRows;
     const int plcRowCount = m_productionInstructionPlcTable->rowCount();
     for (int plcRow = ProductionInstructionColumn::kDataStartRow; plcRow < plcRowCount; ++plcRow) {
-        const bool compared = m_productionInstructionPlcMatchSuccessRows.contains(plcRow)
-                              || m_productionInstructionPlcMatchFailedRows.contains(plcRow);
-        if (!compared) {
+        const bool isCompared = m_productionInstructionPlcMatchSuccessRows.contains(plcRow)
+                                || m_productionInstructionPlcMatchFailedRows.contains(plcRow);
+        // 颜色状态以成功/失败优先；即使旧状态集合残留 pending 标记，
+        // 画面为红色或绿色的行也不能被误判为黄色。
+        if (!isCompared
+            && (m_productionInstructionPlcPendingCompareRows.contains(plcRow)
+                || m_productionInstructionPlcSkippedRows.contains(plcRow))) {
             continue;
         }
 
-        int mappedSeq = 0;
-        if (QTableWidgetItem *mapItem =
-                m_productionInstructionPlcTable->item(plcRow, ProductionInstructionColumn::kPlcMapping)) {
-            mappedSeq = mapItem->text().trimmed().toInt();
+        bool hasVehicleData = false;
+        for (int col = ProductionInstructionColumn::kPlcVehicleFirst;
+             col <= ProductionInstructionColumn::kPlcVehicleLast; ++col) {
+            QTableWidgetItem *item = m_productionInstructionPlcTable->item(plcRow, col);
+            if (item && !item->text().trimmed().isEmpty()) {
+                hasVehicleData = true;
+                break;
+            }
         }
-        int serverRow = findProductionInstructionServerRowBySeq(mappedSeq);
-        if (serverRow < 0 && mappedSeq > 0) {
-            serverRow = mappedSeq - 1;
-        }
-        if (serverRow < ProductionInstructionColumn::kDataStartRow
-            || !m_productionInstructionServerConfirmedRows.contains(serverRow)
-            || !serverRowHasData(serverRow)) {
+        if (!hasVehicleData) {
             continue;
         }
 
-        EligiblePair pair;
-        pair.plcRow = plcRow;
-        pair.compareStatus = m_productionInstructionPlcMatchSuccessRows.contains(plcRow) ? 2 : 3;
-        eligiblePairs.append(pair);
+        EligibleRow eligible;
+        eligible.plcRow = plcRow;
+        if (m_productionInstructionPlcMatchSuccessRows.contains(plcRow)) {
+            eligible.compareStatus = 2;
+        } else if (m_productionInstructionPlcMatchFailedRows.contains(plcRow)) {
+            eligible.compareStatus = 3;
+        }
+        eligibleRows.append(eligible);
     }
 
-    if (eligiblePairs.isEmpty()) {
-        appendToLog(QStringLiteral("生产指示对比：无已确认且已对比的工作行可保存到历史（未确认/待对比行已跳过，路上7行未处理）"),
+    if (eligibleRows.isEmpty()) {
+        appendToLog(QStringLiteral("生产指示对比：无可保存的非黄色工作行（黄色待对比行和路上7行均保留）"),
                     false);
         return;
     }
 
-    std::sort(eligiblePairs.begin(), eligiblePairs.end(), [](const EligiblePair &a, const EligiblePair &b) {
+    std::sort(eligibleRows.begin(), eligibleRows.end(), [](const EligibleRow &a, const EligibleRow &b) {
         return a.plcRow > b.plcRow;
     });
 
+    QSqlDatabase db = QSqlDatabase::database();
+    bool transactionStarted = db.isOpen() && db.transaction();
+    if (!transactionStarted && db.isOpen()) {
+        db.rollback();
+        transactionStarted = db.transaction();
+    }
+    if (!db.isOpen()) {
+        appendToLog(QStringLiteral("生产指示对比：保存历史失败，数据库未连接"), true);
+        return;
+    }
+    if (!transactionStarted) {
+        appendToLog(QStringLiteral("生产指示对比：数据库当前无法开启事务，改用自动提交方式保存历史"), true);
+    }
+
     int savedCount = 0;
-    for (const EligiblePair &pair : eligiblePairs) {
+    int savedServerCount = 0;
+    bool saveFailed = false;
+    for (const EligibleRow &eligible : eligibleRows) {
         int mappedSeq = 0;
         if (QTableWidgetItem *mapItem =
-                m_productionInstructionPlcTable->item(pair.plcRow, ProductionInstructionColumn::kPlcMapping)) {
+                m_productionInstructionPlcTable->item(eligible.plcRow, ProductionInstructionColumn::kPlcMapping)) {
             mappedSeq = mapItem->text().trimmed().toInt();
         }
         int serverRow = findProductionInstructionServerRowBySeq(mappedSeq);
-        if (serverRow < 0 && mappedSeq > 0) {
-            serverRow = mappedSeq - 1;
+
+        // 有有效映射时同步归档并清除左侧行；手动行/失效映射只处理右侧行。
+        if (serverRow >= ProductionInstructionColumn::kDataStartRow) {
+            if (!saveProductionInstructionServerRowToHistory(serverRow)) {
+                saveFailed = true;
+                break;
+            }
         }
-        if (serverRow < ProductionInstructionColumn::kDataStartRow) {
-            continue;
+        if (!saveProductionInstructionPlcRowToHistory(eligible.plcRow, eligible.compareStatus)) {
+            saveFailed = true;
+            break;
+        }
+        if (serverRow >= ProductionInstructionColumn::kDataStartRow) {
+            shiftProductionInstructionServerRowsUp(serverRow);
+            adjustProductionInstructionPlcMappingsAfterServerShift(serverRow);
+            ++savedServerCount;
         }
 
-        saveProductionInstructionServerRowToHistory(serverRow);
-        saveProductionInstructionPlcRowToHistory(pair.plcRow, pair.compareStatus);
-        shiftProductionInstructionServerRowsUp(serverRow);
-        adjustProductionInstructionPlcMappingsAfterServerShift(serverRow);
-        shiftProductionInstructionPlcWorkRowsUp(pair.plcRow);
+        if (m_productionInstructionPlcExceptionRow == eligible.plcRow) {
+            m_productionInstructionPlcExceptionRow = -1;
+            m_productionInstructionPlcExceptionReport.clear();
+            m_productionInstructionPlcComparePaused = false;
+        } else if (m_productionInstructionPlcExceptionRow > eligible.plcRow) {
+            --m_productionInstructionPlcExceptionRow;
+        }
+        shiftProductionInstructionPlcWorkRowsUp(eligible.plcRow);
         ++savedCount;
     }
 
-    saveProductionInstructionServerToDb();
-    saveProductionInstructionPlcToDb();
-    appendToLog(QStringLiteral("生产指示对比：已将 %1 行已确认且已对比的数据保存到历史（未确认/待对比行保留，路上7行未处理）")
-                    .arg(savedCount),
+    const bool tablesSaved = !saveFailed
+                             && saveProductionInstructionServerToDb(false)
+                             && saveProductionInstructionPlcToDb(false)
+                             && saveProductionInstructionPlcPendingReportsToDb(false);
+    const bool committed = !transactionStarted || db.commit();
+    if (!tablesSaved || !committed) {
+        if (transactionStarted) {
+            db.rollback();
+        }
+        loadProductionInstructionServerFromDb();
+        loadProductionInstructionPlcFromDb();
+        loadProductionInstructionPlcPendingReportsFromDb();
+        appendToLog(QStringLiteral("生产指示对比：保存历史失败，本次表格变动已全部回滚"), true);
+        return;
+    }
+
+    updateProductionInstructionPlcCompareState();
+    appendToLog(QStringLiteral("生产指示对比：已保存并清除右侧 %1 行非黄色数据，其中同步处理左侧 %2 行；黄色待对比行和路上7行保留")
+                    .arg(savedCount)
+                    .arg(savedServerCount),
                 false);
 }
 
@@ -5084,9 +5239,36 @@ void tcpClient::archiveProductionInstructionServerTable(bool autoTriggered)
 
 void tcpClient::archiveProductionInstructionPlcTable(bool autoTriggered)
 {
-    saveProductionInstructionPlcToHistory();
-    clearProductionInstructionPlcTable();
-    saveProductionInstructionPlcToDb();
+    QSqlDatabase db = QSqlDatabase::database();
+    bool transactionStarted = db.isOpen() && db.transaction();
+    if (!transactionStarted && db.isOpen()) {
+        db.rollback();
+        transactionStarted = db.transaction();
+    }
+    if (!db.isOpen()) {
+        appendToLog(QStringLiteral("归档空托盘车型失败：数据库未连接"), true);
+        return;
+    }
+    if (!transactionStarted) {
+        appendToLog(QStringLiteral("归档空托盘车型：数据库当前无法开启事务，改用自动提交方式执行"), true);
+    }
+    const bool historySaved = saveProductionInstructionPlcToHistory();
+    if (historySaved) {
+        clearProductionInstructionPlcTable();
+    }
+    const bool saved = historySaved
+                       && saveProductionInstructionPlcToDb(false)
+                       && saveProductionInstructionPlcPendingReportsToDb(false);
+    const bool committed = !transactionStarted || db.commit();
+    if (!saved || !committed) {
+        if (transactionStarted) {
+            db.rollback();
+        }
+        loadProductionInstructionPlcFromDb();
+        loadProductionInstructionPlcPendingReportsFromDb();
+        appendToLog(QStringLiteral("归档空托盘车型失败，工作表和待处理报文均已恢复"), true);
+        return;
+    }
     appendToLog(autoTriggered
                     ? QStringLiteral("生产指示对比：空托盘车型表格已满（%1行），已自动保存到历史并清空")
                           .arg(kProductionInstructionRowCount)
@@ -5229,11 +5411,11 @@ bool tcpClient::appendProductionInstructionVehicleName(const QString &modelName,
     }
 
     if (isProductionInstructionServerTableFull()) {
-        archiveProductionInstructionServerTable(true);
-        targetRow = findTargetRow();
-        if (targetRow >= 0 && writeToRow(targetRow)) {
-            return true;
-        }
+        // 左侧满表时，右侧仍可能通过“映射”引用其中的已确认计划行。
+        // 这里不能再整体归档并清空，否则旧映射会在序号复用后误指向新计划。
+        // 保留全部现有行并拒绝本次追加；assembly_plan 累计基准只推进到
+        // 实际成功写入的数量，待现场完成对比腾出空间后，服务端重发即可补写。
+        appendToLog(QStringLiteral("生产指示表格已满，仍有计划行待处理，已保留现有表格和PLC映射"), true);
     }
 
     appendToLog(QStringLiteral("生产指示表格已满，无法写入车型: %1（产线 %2）")
@@ -5276,21 +5458,29 @@ QStringList tcpClient::handleModelBindingPalletCountChange(const QString &modelN
     return appendedNames;
 }
 
-void tcpClient::saveProductionInstructionServerToDb()
+bool tcpClient::saveProductionInstructionServerToDb(bool manageTransaction)
 {
     if (!m_productionInstructionServerTable || !m_productionInstructionServerInTransitTable) {
-        return;
+        return false;
     }
 
     QSqlDatabase db = QSqlDatabase::database();
     if (!db.isOpen()) {
-        return;
+        return false;
+    }
+
+    if (manageTransaction && !db.transaction()) {
+        appendToLog(QStringLiteral("开启生产指示保存事务失败: %1").arg(db.lastError().text()), true);
+        return false;
     }
 
     QSqlQuery delQuery(db);
     if (!delQuery.exec(QStringLiteral("DELETE FROM production_instruction_server"))) {
         appendToLog(QStringLiteral("清空生产指示服务端表失败: %1").arg(delQuery.lastError().text()), true);
-        return;
+        if (manageTransaction) {
+            db.rollback();
+        }
+        return false;
     }
 
     QSqlQuery insQuery(db);
@@ -5316,7 +5506,10 @@ void tcpClient::saveProductionInstructionServerToDb()
                             .arg(row + 1)
                             .arg(insQuery.lastError().text()),
                         true);
-            return;
+            if (manageTransaction) {
+                db.rollback();
+            }
+            return false;
         }
     }
 
@@ -5341,9 +5534,19 @@ void tcpClient::saveProductionInstructionServerToDb()
                             .arg(row + 1)
                             .arg(insQuery.lastError().text()),
                         true);
-            return;
+            if (manageTransaction) {
+                db.rollback();
+            }
+            return false;
         }
     }
+
+    if (manageTransaction && !db.commit()) {
+        appendToLog(QStringLiteral("提交生产指示保存事务失败: %1").arg(db.lastError().text()), true);
+        db.rollback();
+        return false;
+    }
+    return true;
 }
 
 void tcpClient::loadProductionInstructionServerFromDb()
@@ -5445,21 +5648,28 @@ void tcpClient::loadProductionInstructionServerFromDb()
     updateProductionInstructionServerConfirmButtons();
 }
 
-void tcpClient::saveProductionInstructionPlcToDb()
+bool tcpClient::saveProductionInstructionPlcToDb(bool manageTransaction)
 {
     if (!m_productionInstructionPlcTable || !m_productionInstructionPlcInTransitTable) {
-        return;
+        return false;
     }
 
     QSqlDatabase db = QSqlDatabase::database();
     if (!db.isOpen()) {
-        return;
+        return false;
+    }
+    if (manageTransaction && !db.transaction()) {
+        appendToLog(QStringLiteral("开启生产指示PLC保存事务失败: %1").arg(db.lastError().text()), true);
+        return false;
     }
 
     QSqlQuery delQuery(db);
     if (!delQuery.exec(QStringLiteral("DELETE FROM production_instruction_plc"))) {
         appendToLog(QStringLiteral("清空生产指示PLC表失败: %1").arg(delQuery.lastError().text()), true);
-        return;
+        if (manageTransaction) {
+            db.rollback();
+        }
+        return false;
     }
 
     QSqlQuery insQuery(db);
@@ -5496,7 +5706,10 @@ void tcpClient::saveProductionInstructionPlcToDb()
                             .arg(row + 1)
                             .arg(insQuery.lastError().text()),
                         true);
-            return;
+            if (manageTransaction) {
+                db.rollback();
+            }
+            return false;
         }
     }
 
@@ -5574,9 +5787,18 @@ void tcpClient::saveProductionInstructionPlcToDb()
                             .arg(row + 1)
                             .arg(insQuery.lastError().text()),
                         true);
-            return;
+            if (manageTransaction) {
+                db.rollback();
+            }
+            return false;
         }
     }
+    if (manageTransaction && !db.commit()) {
+        appendToLog(QStringLiteral("提交生产指示PLC保存事务失败: %1").arg(db.lastError().text()), true);
+        db.rollback();
+        return false;
+    }
+    return true;
 }
 
 void tcpClient::loadProductionInstructionPlcFromDb()
@@ -13273,6 +13495,7 @@ void tcpClient::saveVisualizationRecords()
     if (useTransaction) {
         if (!db.commit()) {
             appendToLog("提交事务失败: " + db.lastError().text(), true);
+            db.rollback();
             return;
         }
     }
@@ -13600,6 +13823,12 @@ void tcpClient::onServerSocketConnected()
     m_serverAutoReconnectTimer->stop(); // 连接成功，停止自动重连定时器
     m_isServerConnected = true;
     updateServerConnectionStatus(true);
+
+    // 已恢复连接：关闭上一轮通讯异常提示，允许下次独立故障重新提示。
+    if (m_serverCommunicationWarningDialog) {
+        m_serverCommunicationWarningDialog->close();
+        m_serverCommunicationWarningDialog = nullptr;
+    }
     
     // 启动心跳定时器并立即发送第一次ping
     m_serverHeartbeatTimer->start();
@@ -13728,9 +13957,22 @@ void tcpClient::onServerHeartbeatPongTimeout()
     appendToLog(QString("服务端心跳超时，第%1次重发").arg(m_serverHeartbeatRetryCount), true);
 
     if (m_serverHeartbeatRetryCount >= 3) {
-        // 重发3次后仍无应答，弹窗提示，不断开连接
+        // 重发3次后仍无应答：同一次异常只保留一个非模态提示框，不阻塞主界面也不重复堆叠。
         m_serverHeartbeatRetryCount = 0;
-        QMessageBox::warning(this, "通讯超时", "与服务端通讯超时，请检查网络连接。");
+        if (!m_serverCommunicationWarningDialog) {
+            QMessageBox *warningDialog = new QMessageBox(
+                QMessageBox::Warning,
+                QStringLiteral("通讯超时"),
+                QStringLiteral("与服务端通讯超时，请检查网络连接。\n恢复通讯后此提示将自动关闭。"),
+                QMessageBox::Ok,
+                this);
+            warningDialog->setAttribute(Qt::WA_DeleteOnClose);
+            warningDialog->setModal(false);
+            m_serverCommunicationWarningDialog = warningDialog;
+            warningDialog->show();
+        } else {
+            appendToLog(QStringLiteral("服务端通讯超时提示已显示，本次不重复弹窗"), false);
+        }
         return;
     }
 
@@ -13874,6 +14116,10 @@ bool tcpClient::processSingleJsonObject(const QString &jsonString, bool saveToTa
     if (message == "pong" && success) {
         m_serverHeartbeatPongTimer->stop(); // 收到pong，停止超时检测
         m_serverHeartbeatRetryCount = 0;   // 收到pong，清零重发计数
+        if (m_serverCommunicationWarningDialog) {
+            m_serverCommunicationWarningDialog->close();
+            m_serverCommunicationWarningDialog = nullptr;
+        }
         qDebug() << "收到服务端心跳pong应答";
         return true;
     }
@@ -14258,11 +14504,39 @@ bool tcpClient::processAssemblyPlanJson(const QJsonObject &obj)
         return false;
     }
 
+    // production_instruction_server 与 assembly_plan_counters 必须作为同一批次提交。
+    // 任一保存失败时回滚数据库，并从数据库恢复界面和内存基准，避免出现
+    // “累计值已推进，但对应生产指示尚未落库”的永久漏单。
+    if (!db.transaction()) {
+        appendToLog(QStringLiteral("assembly_plan：开启生产指示与累计基准事务失败: %1")
+                        .arg(db.lastError().text()),
+                    true);
+        return false;
+    }
+    auto rollbackAssemblyPlanBatch = [this, &db]() {
+        db.rollback();
+        loadProductionInstructionServerFromDb();
+        loadAssemblyPlanCountersFromDb();
+        loadModelBindingsFromDb();
+    };
+
     QStringList appendedInstructionNames;
     QStringList batchRealtimeVehicleNames;
     QStringList increasedModelsLog;
     QStringList baselineModelsLog;
+    QStringList deferredModelsLog;
     int bindingUpdatedCount = 0;
+    bool batchFailed = false;
+
+    auto persistCounter = [this](const QString &lineKey, const AssemblyPlanUpdate &entry,
+                                 int planQty) -> bool {
+        if (!saveAssemblyPlanCounter(lineKey, entry.vehicleCode, entry.vehiclePartName,
+                                     entry.productionLine, planQty)) {
+            return false;
+        }
+        m_assemblyPlanLastPlanQtyByLine[lineKey] = planQty;
+        return true;
+    };
 
     for (const AssemblyPlanUpdate &entry : updates) {
         const QString lineKey =
@@ -14275,9 +14549,10 @@ bool tcpClient::processAssemblyPlanJson(const QJsonObject &obj)
         ++bindingUpdatedCount;
 
         if (oldCount < 0) {
-            m_assemblyPlanLastPlanQtyByLine[lineKey] = newCount;
-            saveAssemblyPlanCounter(lineKey, entry.vehicleCode, entry.vehiclePartName,
-                                    entry.productionLine, newCount);
+            if (!persistCounter(lineKey, entry, newCount)) {
+                batchFailed = true;
+                break;
+            }
             baselineModelsLog << QStringLiteral("%1[%2]=%3")
                                      .arg(entry.vehiclePartName, entry.productionLine)
                                      .arg(newCount);
@@ -14286,9 +14561,10 @@ bool tcpClient::processAssemblyPlanJson(const QJsonObject &obj)
 
         // 服务端按班次将累计托数归零：更新基准但不生成负数增量。
         if (newCount == 0 && oldCount > 0) {
-            m_assemblyPlanLastPlanQtyByLine[lineKey] = 0;
-            saveAssemblyPlanCounter(lineKey, entry.vehicleCode, entry.vehiclePartName,
-                                    entry.productionLine, 0);
+            if (!persistCounter(lineKey, entry, 0)) {
+                batchFailed = true;
+                break;
+            }
             baselineModelsLog << QStringLiteral("%1[%2]按班次归零(%3→0)")
                                      .arg(entry.vehiclePartName, entry.productionLine)
                                      .arg(oldCount);
@@ -14297,9 +14573,10 @@ bool tcpClient::processAssemblyPlanJson(const QJsonObject &obj)
 
         // 非零回退也不应产生负数生产指示；将服务端当前值作为新的基准。
         if (newCount < oldCount) {
-            m_assemblyPlanLastPlanQtyByLine[lineKey] = newCount;
-            saveAssemblyPlanCounter(lineKey, entry.vehicleCode, entry.vehiclePartName,
-                                    entry.productionLine, newCount);
+            if (!persistCounter(lineKey, entry, newCount)) {
+                batchFailed = true;
+                break;
+            }
             baselineModelsLog << QStringLiteral("%1[%2]托数回退(%3→%4)，已重置基准")
                                      .arg(entry.vehiclePartName, entry.productionLine)
                                      .arg(oldCount)
@@ -14309,29 +14586,66 @@ bool tcpClient::processAssemblyPlanJson(const QJsonObject &obj)
 
         if (newCount > oldCount) {
             const int delta = newCount - oldCount;
-            increasedModelsLog << QStringLiteral("%1[%2](%3→%4,+%5)")
-                                      .arg(entry.vehiclePartName, entry.productionLine)
-                                      .arg(oldCount)
-                                      .arg(newCount)
-                                      .arg(delta);
+            int appendedCount = 0;
             for (int i = 0; i < delta; ++i) {
                 if (appendProductionInstructionVehicleName(entry.vehiclePartName, entry.productionLine)) {
                     appendedInstructionNames << entry.vehiclePartName;
+                    batchRealtimeVehicleNames << entry.vehiclePartName;
+                    ++appendedCount;
+                } else {
+                    // 表格已满时停止本车型的本批追加。累计基准只推进到实际成功
+                    // 写入的托数；下次收到相同 plan_qty 时会继续补写剩余数量。
+                    break;
                 }
-                batchRealtimeVehicleNames << entry.vehiclePartName;
             }
+
+            const int persistedCount = oldCount + appendedCount;
+            if (appendedCount > 0) {
+                increasedModelsLog << QStringLiteral("%1[%2](%3→%4,+%5)")
+                                          .arg(entry.vehiclePartName, entry.productionLine)
+                                          .arg(oldCount)
+                                          .arg(persistedCount)
+                                          .arg(appendedCount);
+            }
+            if (appendedCount < delta) {
+                deferredModelsLog << QStringLiteral("%1[%2]尚有%3托待表格腾出空间后补写")
+                                         .arg(entry.vehiclePartName, entry.productionLine)
+                                         .arg(delta - appendedCount);
+            }
+            if (persistedCount != oldCount && !persistCounter(lineKey, entry, persistedCount)) {
+                batchFailed = true;
+                break;
+            }
+            continue;
         }
 
-        m_assemblyPlanLastPlanQtyByLine[lineKey] = newCount;
-        saveAssemblyPlanCounter(lineKey, entry.vehicleCode, entry.vehiclePartName,
-                                entry.productionLine, newCount);
+        if (!persistCounter(lineKey, entry, newCount)) {
+            batchFailed = true;
+            break;
+        }
     }
 
-    if (!appendedInstructionNames.isEmpty()) {
-        saveProductionInstructionServerToDb();
+    if (batchFailed
+        || (!appendedInstructionNames.isEmpty() && !saveProductionInstructionServerToDb(false))) {
+        rollbackAssemblyPlanBatch();
+        appendToLog(QStringLiteral("assembly_plan：保存失败，本批生产指示和累计基准已全部回滚"), true);
+        return false;
+    }
+    if (!db.commit()) {
+        appendToLog(QStringLiteral("assembly_plan：提交生产指示与累计基准事务失败: %1")
+                        .arg(db.lastError().text()),
+                    true);
+        rollbackAssemblyPlanBatch();
+        return false;
     }
     if (!batchRealtimeVehicleNames.isEmpty()) {
         appendProductionInstructionRealtimeRecord(batchRealtimeVehicleNames.join(QStringLiteral(",")));
+    }
+
+    if (!deferredModelsLog.isEmpty()) {
+        appendToLog(QStringLiteral("assembly_plan：生产指示表格空间不足，未推进对应累计基准；%1")
+                        .arg(deferredModelsLog.join(QStringLiteral("；"))),
+                    true);
     }
 
     const QString ts = obj.value(QStringLiteral("timestamp")).toString();
