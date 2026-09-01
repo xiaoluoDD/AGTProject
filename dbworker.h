@@ -24,7 +24,7 @@ public slots:
     void closeDatabase();
     void insertDataRecord(int slotNo, const QString &status, const QString &modelName,
                           const QString &modelCode, int count, const QString &currentTime,
-                          const QString &recordSource, int plcStripeBatch);
+                          const QString &recordSource);
     void executeSql(const QString &sql);
     void keepAlive(); ///< 保活探测：连接失效时自动重连
 

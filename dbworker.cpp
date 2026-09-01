@@ -115,7 +115,7 @@ void DbWorker::keepAlive()
 
 void DbWorker::insertDataRecord(int slotNo, const QString &status, const QString &modelName,
                                 const QString &modelCode, int count, const QString &currentTime,
-                                const QString &recordSource, int plcStripeBatch)
+                                const QString &recordSource)
 {
     // 最多尝试 2 次：首次失败若为连接中断则重连后重试一次
     for (int attempt = 0; attempt < 2; ++attempt) {
@@ -127,8 +127,8 @@ void DbWorker::insertDataRecord(int slotNo, const QString &status, const QString
         QSqlDatabase db = QSqlDatabase::database(m_connectionName);
         QSqlQuery query(db);
         query.prepare(QStringLiteral(
-            "INSERT INTO data_records (slot_no, status, model_name, model_code, count, time, record_source, plc_stripe_batch) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"));
+            "INSERT INTO data_records (slot_no, status, model_name, model_code, count, time, record_source) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)"));
         query.addBindValue(slotNo);
         query.addBindValue(status);
         query.addBindValue(modelName);
@@ -136,7 +136,6 @@ void DbWorker::insertDataRecord(int slotNo, const QString &status, const QString
         query.addBindValue(count);
         query.addBindValue(currentTime);
         query.addBindValue(recordSource.isEmpty() ? QStringLiteral("plc") : recordSource);
-        query.addBindValue(plcStripeBatch >= 0 ? QVariant(plcStripeBatch) : QVariant());
 
         if (query.exec()) {
             emit insertCompleted();

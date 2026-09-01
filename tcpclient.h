@@ -112,7 +112,6 @@ signals:
 private slots:
     // 界面切换槽函数
     void onConnectionPageClicked(); ///< 切换到连接界面
-    void onCurrentShiftTablePageClicked(); ///< 切换到当前班次表格界面
     void onTablePageClicked();      ///< 切换到表格界面
     void onVisualizationPageClicked(); ///< 切换到可视化记录界面
     void onProjectGroupPageClicked(); ///< 切换到各车型搬运数据界面
@@ -160,8 +159,6 @@ private slots:
     void onClearTableClicked();   ///< 清空表格按钮点击处理
     void onDeleteTableClicked();  ///< 删除选中表格按钮点击处理
     void onExportTableClicked();  ///< 导出表格按钮点击处理
-    void onClearCurrentShiftTableClicked();   ///< 清空当前班次表格按钮点击处理
-    void onDeleteCurrentShiftTableClicked();  ///< 删除选中当前班次表格按钮点击处理
     void onTableHeaderClicked(int logicalIndex); ///< 表格表头点击处理（筛选功能）
     void applyTableFilter(); ///< 应用表格筛选
     void clearTableFilter(); ///< 清除表格筛选
@@ -194,7 +191,6 @@ private slots:
     void onDbRecordInserted(); ///< DbWorker 插入成功后防抖刷新各车型搬运统计
     void onConnectionTimeout();   ///< 连接超时处理
     void onPlcAutoReconnect();    ///< PLC自动重连处理
-    void onCurrentShiftTableDailyClear(); ///< 当前班次表格每日清空处理（每天凌晨6点）
     void onServerSocketConnected();     ///< 服务端Socket连接成功处理
     void onServerSocketDisconnected();  ///< 服务端Socket断开连接处理
     void onServerSocketError(QAbstractSocket::SocketError error); ///< 服务端Socket错误处理
@@ -353,7 +349,6 @@ private:
     void stopWorkerThreads();     ///< 安全停止工作线程
     void deferredHeavyUiLoad();   ///< P3：窗口显示后分阶段加载重 UI 数据
     void ensureDataRecordsLoaded(); ///< 按需加载数据表格
-    void ensureCurrentShiftRecordsLoaded(); ///< 按需加载当前班次表格
     void ensureAssemblyIndicatorLoaded(); ///< 按需加载总成指示表
     void updateVisualization(const QString &vehicleName, bool isRealTray, int slotIndex = -1); ///< 更新可视化界面，slotIndex为-1时使用批次计数，0-2时直接指定位置
     void advanceVisualization(); ///< 推进可视化显示
@@ -361,9 +356,6 @@ private:
     void addDataToTable(int status1, unsigned int value1, unsigned int value2,
                         int status2, unsigned int value3, unsigned int value4,
                         const QString &currentTime); ///< 添加数据到表格
-    void addDataToCurrentShiftTable(int slotNo, const QString &status, const QString &modelCode,
-                                    const QString &modelName, int count, const QString &currentTime,
-                                    int plcStripeBatchId = -1); ///< plcStripeBatchId>=0 时同值表示同一条 PLC 报文，用于行底色分组；-1 表示不设置（如从库加载时用行号回退）
 
     void initDatabase();
     bool ensureDatabaseConnected(); ///< 检查/修复主线程默认数据库连接（断线自动重连）
@@ -377,7 +369,7 @@ private:
     void loadModelBindingsFromDb();
     void loadDataRecordsFromDb();
     void insertDataRecord(int slotNo, const QString &status, const QString &modelName, const QString &modelCode, int count, const QString &currentTime,
-                          const QString &recordSource = QString(), int plcStripeBatch = -1); ///< recordSource 空=plc；ed=ED；plcStripeBatch>=0 写入库供重启后当前班次条纹着色
+                          const QString &recordSource = QString()); ///< recordSource 空=plc；ed=ED
     bool deleteDataRecord(int slotNo, const QString &status, const QString &modelName, const QString &modelCode, int count, const QString &currentTime);
     void insertModelBinding(const QString &modelCode, const QString &modelName, int count,
                             const QString &assemblyNumber = QString(), int currentPalletCount = 0);
@@ -387,10 +379,6 @@ private:
     bool deleteModelBinding(const QString &modelName);
     bool clearModelBindings();
     void clearDataRecords();
-    void insertCurrentShiftRecord(int slotNo, const QString &status, const QString &modelCode, const QString &modelName, int count, const QString &currentTime); ///< 插入当前班次表格记录到数据库
-    void deleteCurrentShiftRecord(int slotNo, const QString &status, const QString &modelCode, const QString &modelName, int count, const QString &currentTime); ///< 从数据库删除当前班次表格记录
-    void clearCurrentShiftRecords(); ///< 清空当前班次表格数据库记录
-    void loadCurrentShiftRecordsFromDb(); ///< 从数据库加载当前班次表格记录
     void saveVisualizationRecords(); ///< 保存可视化记录到数据库
     void loadVisualizationRecords(); ///< 从数据库加载可视化记录
     void saveStatisticsInfo(); ///< 保存统计信息到数据库
@@ -494,7 +482,6 @@ private:
     QTimer *m_serverHeartbeatPongTimer; ///< 服务端心跳应答超时定时器（重发3次无应答则弹窗）
     int m_serverHeartbeatRetryCount;    ///< 服务端心跳重发次数（收到pong时清零）
     QPointer<QMessageBox> m_serverCommunicationWarningDialog; ///< 单例非模态通讯超时提示，防止重复堆叠
-    QTimer *m_currentShiftTableDailyClearTimer; ///< 当前班次表格每日清空定时器（每分钟检查一次，凌晨6点清空）
     QTimer *m_projectGroupShiftAutoResetTimer; ///< 工程组记录界面班次自动恢复定时器（1分钟后恢复）
     bool m_isConnected;           ///< PLC连接状态标志
     bool m_isServerConnected;     ///< 服务端连接状态标志
@@ -507,13 +494,6 @@ private:
     QMap<QString, QDateTime> m_lastTrayTime; ///< 每个托盘的最后处理时间（key格式: "real_1" 或 "empty_1"）
     QLabel* labelConnectionStatus; ///< PLC连接状态标签（右下角）
     QLabel* m_labelServerStatus; ///< 服务端连接状态标签（右下角）
-    QPushButton* pushButtonCurrentShiftTablePage; ///< 当前班次表格页面按钮
-    QWidget* currentShiftTablePage; ///< 当前班次表格页面
-    QTableWidget* currentShiftTableWidget; ///< 当前班次表格（已废弃，保留用于兼容）
-    QTableWidget* realTrayInTableWidget; ///< 实托盘搬入表格
-    QTableWidget* realTrayOutTableWidget; ///< 实托盘搬出表格
-    QTableWidget* emptyTrayInTableWidget; ///< 空托盘搬入表格
-    QTableWidget* emptyTrayOutTableWidget; ///< 空托盘搬出表格
     QPushButton* pushButtonVisualizationPage; ///< 可视化记录页面按钮
     QWidget* visualizationPage; ///< 可视化记录页面
     QPushButton* pushButtonProjectGroupPage; ///< 各车型搬运数据页面按钮
@@ -595,7 +575,6 @@ private:
     QCheckBox* checkBoxProductionInstructionDoubleClickEdit; ///< 允许双击修改生产指示车型开关
     QString m_password;           ///< 存储的密码
     bool m_isPasswordSet;         ///< 密码是否已设置
-    QDate m_lastCurrentShiftTableClearDate; ///< 上次清空当前班次表格的日期
 
     // 班次设置（从数据库读取）
     QTime m_dayShiftStart;        ///< 白班开始时间
@@ -665,7 +644,6 @@ private:
     int m_displayedOvertimeActualCount; ///< 显示的加班时间实际便次（前班次用）
 
     // 实托盘批次处理相关
-    int m_plcShiftTableStripeEpoch; ///< PLC 每条报文（processHexData / addDataToTable 一次调用）递增，当前班次表同报文多行同色
     int m_realTrayBatchCount;     ///< 当前批次已搬入的车型数量（0-3），0表示新批次开始
     QDateTime m_lastRealTrayOutTime; ///< 最后一次实托盘搬出的时间
 
@@ -695,7 +673,6 @@ private:
     QThread *m_dataProcessThread = nullptr;
     DataProcessWorker *m_dataProcessWorker = nullptr;
     bool m_dataRecordsLoaded = false;          ///< 数据表格是否已加载
-    bool m_currentShiftRecordsLoaded = false;  ///< 当前班次表是否已加载
     bool m_assemblyIndicatorLoaded = false;    ///< 总成指示表是否已加载
     bool m_projectGroupStatsDirty = true;      ///< 工程组卡片待刷新（非当前页时置位）
     QTimer *m_projectGroupStatsRefreshTimer = nullptr; ///< 写库完成后防抖刷新各车型搬运卡片

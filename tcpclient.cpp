@@ -64,32 +64,7 @@
 #include <QTimeEdit>
 #include <QTime>
 #include <QPainter>
-#include <QStyledItemDelegate>
-#include <QStyleOptionViewItem>
 #include <cmath>
-
-namespace {
-/// 当前班次表行背景：单元格 Qt::UserRole 存 PLC 报文批次号，同批次同色；无数据时按行号灰白交替（库加载回退）
-class CurrentShiftTableStripeDelegate : public QStyledItemDelegate {
-public:
-    explicit CurrentShiftTableStripeDelegate(QObject* parent = nullptr) : QStyledItemDelegate(parent) {}
-    void initStyleOption(QStyleOptionViewItem* option, const QModelIndex& index) const override {
-        QStyledItemDelegate::initStyleOption(option, index);
-        const QColor gray(240, 240, 240);
-        const QVariant v = index.data(Qt::UserRole);
-        bool ok = false;
-        const int batch = v.toInt(&ok);
-        if (ok && v.isValid()) {
-            const QColor bg = (batch % 2 == 0) ? gray : Qt::white;
-            option->backgroundBrush = QBrush(bg);
-        } else {
-            const int row = index.row();
-            const QColor bg = (row % 2 == 0) ? gray : Qt::white;
-            option->backgroundBrush = QBrush(bg);
-        }
-    }
-};
-} // namespace
 
 namespace ProductionInstructionColumn {
 constexpr int kSeq = 0;
@@ -517,7 +492,6 @@ tcpClient::tcpClient(QWidget *parent)
     , m_serverHeartbeatTimer(new QTimer(this))
     , m_serverHeartbeatPongTimer(new QTimer(this))
     , m_serverHeartbeatRetryCount(0)
-    , m_currentShiftTableDailyClearTimer(new QTimer(this))
     , m_projectGroupShiftAutoResetTimer(new QTimer(this))
     , m_projectGroupStatsRefreshTimer(new QTimer(this))
     , m_isConnected(false)
@@ -528,20 +502,12 @@ tcpClient::tcpClient(QWidget *parent)
     , m_fullTrayCount(0)
     , m_password("")
     , m_isPasswordSet(false)
-    , m_lastCurrentShiftTableClearDate(QDate())
     , plannedCountLabel(nullptr)
     , actualCountLabel(nullptr)
     , delayedCountLabel(nullptr)
     , section4CountLabel(nullptr)
     , totalCountLabel(nullptr)
     , exceptionTableWidget(nullptr)
-    , pushButtonCurrentShiftTablePage(nullptr)
-    , currentShiftTablePage(nullptr)
-    , currentShiftTableWidget(nullptr)
-    , realTrayInTableWidget(nullptr)
-    , realTrayOutTableWidget(nullptr)
-    , emptyTrayInTableWidget(nullptr)
-    , emptyTrayOutTableWidget(nullptr)
     , pushButtonProjectGroupPage(nullptr)
     , pushButtonModelSummaryPage(nullptr)
     , projectGroupPage(nullptr)
@@ -599,7 +565,6 @@ tcpClient::tcpClient(QWidget *parent)
     , m_displayedSection4ActualCount(0)
     , m_displayedMealActualCount(0)
     , m_displayedOvertimeActualCount(0)
-    , m_plcShiftTableStripeEpoch(0)
     , m_realTrayBatchCount(0)
     , m_emptyTrayBatchCount(0)
     , m_realEntranceLongPressTimer(nullptr)
@@ -679,7 +644,7 @@ tcpClient::tcpClient(QWidget *parent)
         qDebug() << "loadProductionInstructionFromDb completed";
 
         // P3：重 UI 数据延后到窗口 show 后分阶段加载，避免构造阶段卡死
-        // （数据表 / 班次表 / 总成指示 / 统计）
+        // （数据表 / 总成指示 / 统计）
         QTimer::singleShot(0, this, &tcpClient::deferredHeavyUiLoad);
 
         // 加载连接配置
@@ -748,11 +713,6 @@ tcpClient::tcpClient(QWidget *parent)
         m_shiftCheckTimer->setInterval(60000); // 60秒 = 1分钟
         m_shiftCheckTimer->start();
         
-        // 初始化当前班次表格每日清空定时器（每分钟检查一次，凌晨6点清空）
-        connect(m_currentShiftTableDailyClearTimer, &QTimer::timeout, this, &tcpClient::onCurrentShiftTableDailyClear);
-        m_currentShiftTableDailyClearTimer->setInterval(60000); // 60秒 = 1分钟
-        m_currentShiftTableDailyClearTimer->start();
-        
         // 初始化工程组记录界面班次自动恢复定时器（1分钟后恢复）
         connect(m_projectGroupShiftAutoResetTimer, &QTimer::timeout, this, &tcpClient::onProjectGroupShiftAutoReset);
         m_projectGroupShiftAutoResetTimer->setSingleShot(true);
@@ -762,7 +722,7 @@ tcpClient::tcpClient(QWidget *parent)
         m_projectGroupStatsRefreshTimer->setSingleShot(true);
         m_projectGroupStatsRefreshTimer->setInterval(80);
         connect(m_projectGroupStatsRefreshTimer, &QTimer::timeout, this, [this]() {
-            if (ui && ui->stackedWidget->currentIndex() == 4 && m_projectGroupDisplayShift == QStringLiteral("current")) {
+            if (ui && ui->stackedWidget->currentIndex() == 3 && m_projectGroupDisplayShift == QStringLiteral("current")) {
                 updateProjectGroupStatistics();
             } else {
                 m_projectGroupStatsDirty = true;
@@ -889,23 +849,14 @@ void tcpClient::setupUI()
     ui->textEditLog->setReadOnly(true);
     ui->textEditSend->setPlaceholderText("请输入要发送的数据...");
 
-    // 创建当前班次表格页面和按钮
-    pushButtonCurrentShiftTablePage = new QPushButton(this);
-    pushButtonCurrentShiftTablePage->setText("当前班次表格");
-    pushButtonCurrentShiftTablePage->setCheckable(true);
-    pushButtonCurrentShiftTablePage->setObjectName("pushButtonCurrentShiftTablePage");
-    
-    // 将当前班次表格按钮插入到数据表格按钮之前（索引1）
-    ui->horizontalLayout_4->insertWidget(1, pushButtonCurrentShiftTablePage);
-    
     // 创建便次统计信息页面和按钮
     pushButtonVisualizationPage = new QPushButton(this);
     pushButtonVisualizationPage->setText("便次统计信息");
     pushButtonVisualizationPage->setCheckable(true);
     pushButtonVisualizationPage->setObjectName("pushButtonVisualizationPage");
     
-    // 将可视化记录按钮插入到数据表格和车型绑定按钮之间（索引3，因为插入了当前班次表格）
-    ui->horizontalLayout_4->insertWidget(3, pushButtonVisualizationPage);
+    // 将便次统计按钮插入到数据表格和车型绑定按钮之间
+    ui->horizontalLayout_4->insertWidget(2, pushButtonVisualizationPage);
     
     // 创建工程组/各车型搬运页面和按钮
     pushButtonProjectGroupPage = new QPushButton(this);
@@ -913,8 +864,8 @@ void tcpClient::setupUI()
     pushButtonProjectGroupPage->setCheckable(true);
     pushButtonProjectGroupPage->setObjectName("pushButtonProjectGroupPage");
     
-    // 将各车型搬运数据按钮插入到可视化记录按钮之后（索引4，因为插入了当前班次表格）
-    ui->horizontalLayout_4->insertWidget(4, pushButtonProjectGroupPage);
+    // 将各车型搬运数据按钮插入到便次统计按钮之后
+    ui->horizontalLayout_4->insertWidget(3, pushButtonProjectGroupPage);
 
     // 车型汇总作为数据表格页面的操作按钮，点击后打开汇总窗口。
     pushButtonModelSummaryPage = new QPushButton(QStringLiteral("车型汇总"), this);
@@ -1035,76 +986,8 @@ void tcpClient::setupUI()
 
     // 注意：统计信息加载在数据库初始化完成后进行
 
-    // 创建当前班次表格页面（按状态分为4个表格）
-    currentShiftTablePage = new QWidget();
-    currentShiftTablePage->setObjectName("currentShiftTablePage");
-    QVBoxLayout* currentShiftTableLayout = new QVBoxLayout(currentShiftTablePage);
-    currentShiftTableLayout->setObjectName("currentShiftTableLayout");
-    currentShiftTableLayout->setSpacing(10);
-    currentShiftTableLayout->setContentsMargins(15, 15, 15, 15);
-    
-    // 创建2x2网格布局用于放置4个表格
-    QGridLayout* gridLayout = new QGridLayout();
-    gridLayout->setSpacing(10);
-    gridLayout->setContentsMargins(0, 0, 0, 0);
-    
-    // 创建表格的辅助函数
-    auto createTableGroupBox = [](QWidget* parent, const QString& title, QTableWidget** tableWidget) -> QGroupBox* {
-        QGroupBox* groupBox = new QGroupBox(parent);
-        groupBox->setTitle(title);
-        QVBoxLayout* layout = new QVBoxLayout(groupBox);
-        layout->setSpacing(5);
-        layout->setContentsMargins(10, 15, 10, 10);
-        
-        *tableWidget = new QTableWidget(groupBox);
-        (*tableWidget)->setColumnCount(5); // 移除状态列，因为每个表格只显示一种状态
-        QStringList headers;
-        headers << "滑槽号" << "车型代码" << "车型名称" << "数量" << "时间";
-        (*tableWidget)->setHorizontalHeaderLabels(headers);
-        (*tableWidget)->setAlternatingRowColors(false); // 委托：同 PLC 报文批次同色（UserRole），否则按行交替
-        (*tableWidget)->setItemDelegate(new CurrentShiftTableStripeDelegate(*tableWidget));
-        (*tableWidget)->setSelectionBehavior(QAbstractItemView::SelectRows);
-        (*tableWidget)->setSortingEnabled(false);
-        (*tableWidget)->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        (*tableWidget)->horizontalHeader()->setStretchLastSection(true);
-        (*tableWidget)->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-        
-        layout->addWidget(*tableWidget);
-        return groupBox;
-    };
-    
-    // 创建4个表格（2x2布局）
-    QGroupBox* realTrayInGroupBox = createTableGroupBox(currentShiftTablePage, "实托盘搬入", &realTrayInTableWidget);
-    QGroupBox* realTrayOutGroupBox = createTableGroupBox(currentShiftTablePage, "实托盘搬出", &realTrayOutTableWidget);
-    QGroupBox* emptyTrayInGroupBox = createTableGroupBox(currentShiftTablePage, "空托盘搬入", &emptyTrayInTableWidget);
-    QGroupBox* emptyTrayOutGroupBox = createTableGroupBox(currentShiftTablePage, "空托盘搬出", &emptyTrayOutTableWidget);
-    
-    // 将4个表格添加到网格布局（2x2）
-    gridLayout->addWidget(realTrayInGroupBox, 0, 0);    // 左上：实托盘搬入
-    gridLayout->addWidget(realTrayOutGroupBox, 0, 1);   // 右上：实托盘搬出
-    gridLayout->addWidget(emptyTrayInGroupBox, 1, 0);   // 左下：空托盘搬入
-    gridLayout->addWidget(emptyTrayOutGroupBox, 1, 1);  // 右下：空托盘搬出
-    
-    // 设置网格布局的拉伸比例，使表格平均分配空间
-    gridLayout->setColumnStretch(0, 1);
-    gridLayout->setColumnStretch(1, 1);
-    gridLayout->setRowStretch(0, 1);
-    gridLayout->setRowStretch(1, 1);
-    
-    currentShiftTableLayout->addLayout(gridLayout);
-    
-    // 注意：已移除清空和删除按钮，当前班次表格数据从数据表格自动加载
-    
-    // 保留旧的currentShiftTableWidget为nullptr，用于兼容性检查
-    currentShiftTableWidget = nullptr;
-    
-    // 将当前班次表格页面插入到stackedWidget中（Index 1位置，在数据表格之前）
-    ui->stackedWidget->insertWidget(1, currentShiftTablePage);
-    
-    // 将可视化记录页面插入到stackedWidget中（Index 3位置，因为插入了当前班次表格）
-    // 工程组记录页面在Index 4
-    // 原来的车型绑定页面会变成Index 5
-    ui->stackedWidget->insertWidget(3, visualizationPage);
+    // 连接页和数据表格由 .ui 提供；便次统计插入为 Index 2。
+    ui->stackedWidget->insertWidget(2, visualizationPage);
     
     // 创建各车型搬运数据页面
     projectGroupPage = new QWidget();
@@ -1252,8 +1135,8 @@ void tcpClient::setupUI()
     shiftButtonWidget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     projectGroupLayout->addWidget(shiftButtonWidget, 0);
 
-    // 将各车型搬运数据页面插入到 stackedWidget（Index 4）
-    ui->stackedWidget->insertWidget(4, projectGroupPage);
+    // 将各车型搬运数据页面插入到 stackedWidget（Index 3）
+    ui->stackedWidget->insertWidget(3, projectGroupPage);
     
     // 创建总成指示表页面
     assemblyIndicatorPage = new QWidget();
@@ -1572,11 +1455,10 @@ void tcpClient::setupUI()
     pushButtonExportHistoryTable = nullptr;
 
     setupProductionInstructionComparePage();
-    ui->stackedWidget->insertWidget(5, productionInstructionComparePage);
+    ui->stackedWidget->insertWidget(4, productionInstructionComparePage);
 
     // 连接界面切换按钮信号槽
     connect(ui->pushButtonConnectionPage, &QPushButton::clicked, this, &tcpClient::onConnectionPageClicked);
-    connect(pushButtonCurrentShiftTablePage, &QPushButton::clicked, this, &tcpClient::onCurrentShiftTablePageClicked);
     connect(ui->pushButtonTablePage, &QPushButton::clicked, this, &tcpClient::onTablePageClicked);
     connect(pushButtonVisualizationPage, &QPushButton::clicked, this, &tcpClient::onVisualizationPageClicked);
     connect(pushButtonProjectGroupPage, &QPushButton::clicked, this, &tcpClient::onProjectGroupPageClicked);
@@ -1772,9 +1654,8 @@ void tcpClient::setupUI()
     ui->textEditSend->setEnabled(false);
 
     // 设置初始界面为数据表格界面
-    ui->stackedWidget->setCurrentIndex(2);  // 索引从1变为2，因为插入了当前班次表格
+    ui->stackedWidget->setCurrentIndex(1);
     ui->pushButtonConnectionPage->setChecked(false);
-    pushButtonCurrentShiftTablePage->setChecked(false);
     ui->pushButtonTablePage->setChecked(true);
     pushButtonVisualizationPage->setChecked(false);
     pushButtonProjectGroupPage->setChecked(false);
@@ -7024,7 +6905,6 @@ void tcpClient::onConnectionPageClicked()
             // 密码验证失败或取消，恢复按钮状态
             // 先取消所有按钮的选中状态，避免出现多个选中状态
             ui->pushButtonConnectionPage->setChecked(false);
-            pushButtonCurrentShiftTablePage->setChecked(false);
             ui->pushButtonTablePage->setChecked(false);
             pushButtonVisualizationPage->setChecked(false);
             pushButtonProjectGroupPage->setChecked(false);
@@ -7039,30 +6919,12 @@ void tcpClient::onConnectionPageClicked()
 
     ui->stackedWidget->setCurrentIndex(0);
     ui->pushButtonConnectionPage->setChecked(true);
-    pushButtonCurrentShiftTablePage->setChecked(false);
     ui->pushButtonTablePage->setChecked(false);
     pushButtonVisualizationPage->setChecked(false);
     pushButtonProjectGroupPage->setChecked(false);
     pushButtonAssemblyIndicatorPage->setChecked(false);
     pushButtonProductionInstructionComparePage->setChecked(false);
     ui->pushButtonVehicleBindingPage->setChecked(false);
-}
-
-/**
- * @brief 切换到当前班次表格界面
- */
-void tcpClient::onCurrentShiftTablePageClicked()
-{
-    ui->stackedWidget->setCurrentIndex(1);
-    ui->pushButtonConnectionPage->setChecked(false);
-    pushButtonCurrentShiftTablePage->setChecked(true);
-    ui->pushButtonTablePage->setChecked(false);
-    pushButtonVisualizationPage->setChecked(false);
-    pushButtonProjectGroupPage->setChecked(false);
-    pushButtonAssemblyIndicatorPage->setChecked(false);
-    pushButtonProductionInstructionComparePage->setChecked(false);
-    ui->pushButtonVehicleBindingPage->setChecked(false);
-    ensureCurrentShiftRecordsLoaded();
 }
 
 /**
@@ -7070,9 +6932,8 @@ void tcpClient::onCurrentShiftTablePageClicked()
  */
 void tcpClient::onTablePageClicked()
 {
-    ui->stackedWidget->setCurrentIndex(2);  // 索引从1变为2，因为插入了当前班次表格
+    ui->stackedWidget->setCurrentIndex(1);
     ui->pushButtonConnectionPage->setChecked(false);
-    pushButtonCurrentShiftTablePage->setChecked(false);
     ui->pushButtonTablePage->setChecked(true);
     pushButtonVisualizationPage->setChecked(false);
     pushButtonProjectGroupPage->setChecked(false);
@@ -7087,9 +6948,8 @@ void tcpClient::onTablePageClicked()
  */
 void tcpClient::onVisualizationPageClicked()
 {
-    ui->stackedWidget->setCurrentIndex(3);  // 索引从2变为3，因为插入了当前班次表格
+    ui->stackedWidget->setCurrentIndex(2);
     ui->pushButtonConnectionPage->setChecked(false);
-    pushButtonCurrentShiftTablePage->setChecked(false);
     ui->pushButtonTablePage->setChecked(false);
     pushButtonVisualizationPage->setChecked(true);
     pushButtonProjectGroupPage->setChecked(false);
@@ -7103,9 +6963,8 @@ void tcpClient::onVisualizationPageClicked()
  */
 void tcpClient::onProjectGroupPageClicked()
 {
-    ui->stackedWidget->setCurrentIndex(4);  // 索引从3变为4，因为插入了当前班次表格
+    ui->stackedWidget->setCurrentIndex(3);
     ui->pushButtonConnectionPage->setChecked(false);
-    pushButtonCurrentShiftTablePage->setChecked(false);
     ui->pushButtonTablePage->setChecked(false);
     pushButtonVisualizationPage->setChecked(false);
     pushButtonProjectGroupPage->setChecked(true);
@@ -7264,9 +7123,8 @@ void tcpClient::onModelSummaryPageClicked()
  */
 void tcpClient::onProductionInstructionComparePageClicked()
 {
-    ui->stackedWidget->setCurrentIndex(5);
+    ui->stackedWidget->setCurrentIndex(4);
     ui->pushButtonConnectionPage->setChecked(false);
-    pushButtonCurrentShiftTablePage->setChecked(false);
     ui->pushButtonTablePage->setChecked(false);
     pushButtonVisualizationPage->setChecked(false);
     pushButtonProjectGroupPage->setChecked(false);
@@ -7286,7 +7144,6 @@ void tcpClient::onVehicleBindingPageClicked()
             // 密码验证失败或取消，恢复按钮状态
             // 先取消所有按钮的选中状态，避免出现多个选中状态
             ui->pushButtonConnectionPage->setChecked(false);
-            pushButtonCurrentShiftTablePage->setChecked(false);
             ui->pushButtonTablePage->setChecked(false);
             pushButtonVisualizationPage->setChecked(false);
             pushButtonProjectGroupPage->setChecked(false);
@@ -7294,15 +7151,14 @@ void tcpClient::onVehicleBindingPageClicked()
             pushButtonProductionInstructionComparePage->setChecked(false);
             ui->pushButtonVehicleBindingPage->setChecked(false);
             // 恢复到数据表格页面
-            ui->stackedWidget->setCurrentIndex(2);  // 索引从1变为2，因为插入了当前班次表格
+            ui->stackedWidget->setCurrentIndex(1);
             ui->pushButtonTablePage->setChecked(true);
             return;
         }
     }
     
-    ui->stackedWidget->setCurrentIndex(6);  // 车型绑定在 Index 6（Index 5=生产指示对比）
+    ui->stackedWidget->setCurrentIndex(5);  // 车型绑定在 Index 5（Index 4=生产指示对比）
     ui->pushButtonConnectionPage->setChecked(false);
-    pushButtonCurrentShiftTablePage->setChecked(false);
     ui->pushButtonTablePage->setChecked(false);
     pushButtonVisualizationPage->setChecked(false);
     pushButtonProjectGroupPage->setChecked(false);
@@ -7582,143 +7438,6 @@ void tcpClient::onExportTableClicked()
     // 导出成功提示
     QMessageBox::information(this, "成功", QString("数据已成功导出到:\n%1\n\n共导出 %2 条记录").arg(fileName).arg(recordCount));
     appendToLog(QString("数据表格已导出到CSV: %1（日期：%2，共%3条记录）").arg(fileName).arg(selectedDate.toString("yyyy-MM-dd")).arg(recordCount), false);
-}
-
-/**
- * @brief 清空当前班次表格按钮点击处理
- */
-void tcpClient::onClearCurrentShiftTableClicked()
-{
-    // 检查是否需要密码验证
-    if (m_isPasswordSet) {
-        if (!showPasswordDialog("密码验证", "请输入密码以清空当前班次表格:")) {
-            return;
-        }
-    }
-    
-    // 计算所有表格的总记录数
-    int totalRowCount = 0;
-    if (realTrayInTableWidget) totalRowCount += realTrayInTableWidget->rowCount();
-    if (realTrayOutTableWidget) totalRowCount += realTrayOutTableWidget->rowCount();
-    if (emptyTrayInTableWidget) totalRowCount += emptyTrayInTableWidget->rowCount();
-    if (emptyTrayOutTableWidget) totalRowCount += emptyTrayOutTableWidget->rowCount();
-    
-    if (totalRowCount > 0) {
-        QMessageBox::StandardButton reply = QMessageBox::question(
-            this, "确认清空",
-            QString("确定要清空所有当前班次表格中的 %1 条记录吗？").arg(totalRowCount),
-            QMessageBox::Yes | QMessageBox::No
-            );
-
-        if (reply == QMessageBox::Yes) {
-            // 清空所有4个表格（数据从 data_records 表加载，只需清空UI表格）
-            if (realTrayInTableWidget) realTrayInTableWidget->setRowCount(0);
-            if (realTrayOutTableWidget) realTrayOutTableWidget->setRowCount(0);
-            if (emptyTrayInTableWidget) emptyTrayInTableWidget->setRowCount(0);
-            if (emptyTrayOutTableWidget) emptyTrayOutTableWidget->setRowCount(0);
-
-            appendToLog(QString("已清空所有当前班次表格，共 %1 条记录").arg(totalRowCount), false);
-        }
-    } else {
-        appendToLog("当前班次表格为空，无需清空", false);
-    }
-}
-
-/**
- * @brief 删除选中当前班次表格按钮点击处理
- */
-void tcpClient::onDeleteCurrentShiftTableClicked()
-{
-    // 检查是否需要密码验证
-    if (m_isPasswordSet) {
-        if (!showPasswordDialog("密码验证", "请输入密码以删除记录:")) {
-            return;
-        }
-    }
-    
-    // 查找哪个表格有选中的项
-    QTableWidget* targetTable = nullptr;
-    QList<QTableWidgetItem*> selectedItems;
-    
-    // 检查4个表格，找到有选中项的表格
-    if (realTrayInTableWidget && !realTrayInTableWidget->selectedItems().isEmpty()) {
-        targetTable = realTrayInTableWidget;
-        selectedItems = realTrayInTableWidget->selectedItems();
-    } else if (realTrayOutTableWidget && !realTrayOutTableWidget->selectedItems().isEmpty()) {
-        targetTable = realTrayOutTableWidget;
-        selectedItems = realTrayOutTableWidget->selectedItems();
-    } else if (emptyTrayInTableWidget && !emptyTrayInTableWidget->selectedItems().isEmpty()) {
-        targetTable = emptyTrayInTableWidget;
-        selectedItems = emptyTrayInTableWidget->selectedItems();
-    } else if (emptyTrayOutTableWidget && !emptyTrayOutTableWidget->selectedItems().isEmpty()) {
-        targetTable = emptyTrayOutTableWidget;
-        selectedItems = emptyTrayOutTableWidget->selectedItems();
-    }
-    
-    if (!targetTable || selectedItems.isEmpty()) {
-        appendToLog("请先选择要删除的记录", true);
-        return;
-    }
-
-    // 获取选中的行
-    QSet<int> selectedRows;
-    for (QTableWidgetItem* item : selectedItems) {
-        selectedRows.insert(item->row());
-    }
-
-    // 从后往前删除，避免索引变化
-    QList<int> rowsToDelete = selectedRows.values();
-    std::sort(rowsToDelete.begin(), rowsToDelete.end(), std::greater<int>());
-
-    // 确认删除
-    QMessageBox::StandardButton reply = QMessageBox::question(
-        this, "确认删除",
-        QString("确定要删除选中的 %1 条记录吗？").arg(rowsToDelete.size()),
-        QMessageBox::Yes | QMessageBox::No
-        );
-
-    if (reply == QMessageBox::Yes) {
-        // 根据目标表格确定状态
-        QString status;
-        if (targetTable == realTrayInTableWidget) {
-            status = "实托盘搬入";
-        } else if (targetTable == realTrayOutTableWidget) {
-            status = "实托盘搬出";
-        } else if (targetTable == emptyTrayInTableWidget) {
-            status = "空托盘搬入";
-        } else if (targetTable == emptyTrayOutTableWidget) {
-            status = "空托盘搬出";
-        }
-        
-        QSqlDatabase db;
-        if (!beginDatabaseTransaction(db, QStringLiteral("删除当前班次记录"))) {
-            return;
-        }
-        bool deleted = true;
-        for (int row : rowsToDelete) {
-            // 获取要删除的记录信息用于数据库删除
-            // 列索引：0=滑槽号, 1=车型代码, 2=车型名称, 3=数量, 4=时间
-            QString slotNo = targetTable->item(row, 0)->text();
-            QString modelCode = targetTable->item(row, 1)->text();
-            QString modelName = targetTable->item(row, 2)->text();
-            QString count = targetTable->item(row, 3)->text();
-            QString time = targetTable->item(row, 4)->text();
-
-            // 从数据库中删除对应记录（从 data_records 表删除）
-            if (!deleteDataRecord(slotNo.toInt(), status, modelName, modelCode, count.toInt(), time)) {
-                deleted = false;
-                break;
-            }
-        }
-        if (!deleted || !commitDatabaseTransaction(db, QStringLiteral("删除当前班次记录"))) {
-            db.rollback();
-            loadCurrentShiftRecordsFromDb();
-            appendToLog(QStringLiteral("删除当前班次记录失败，表格已从数据库恢复"), true);
-            return;
-        }
-        loadCurrentShiftRecordsFromDb();
-        appendToLog(QString("已删除 %1 条当前班次表格记录").arg(rowsToDelete.size()), false);
-    }
 }
 
 /**
@@ -8054,38 +7773,6 @@ void tcpClient::startAutoConnect()
         }
     }
     
-}
-
-/**
- * @brief 当前班次表格每日清空处理（每天凌晨6点）
- */
-void tcpClient::onCurrentShiftTableDailyClear()
-{
-    QDateTime now = QDateTime::currentDateTime();
-    QDate today = now.date();
-    QTime currentTime = now.time();
-    
-    // 检查是否是凌晨6点（6:00:00 - 6:00:59之间）
-    if (currentTime.hour() == 6 && currentTime.minute() == 0) {
-        // 检查今天是否已经清空过
-        if (m_lastCurrentShiftTableClearDate != today) {
-            // 清空当前班次表格（数据从 data_records 表加载，只需清空UI表格）
-            if (currentShiftTableWidget) {
-                int rowCount = currentShiftTableWidget->rowCount();
-                if (rowCount > 0) {
-                    currentShiftTableWidget->setRowCount(0);
-                    // 同时清空所有4个表格
-                    if (realTrayInTableWidget) realTrayInTableWidget->setRowCount(0);
-                    if (realTrayOutTableWidget) realTrayOutTableWidget->setRowCount(0);
-                    if (emptyTrayInTableWidget) emptyTrayInTableWidget->setRowCount(0);
-                    if (emptyTrayOutTableWidget) emptyTrayOutTableWidget->setRowCount(0);
-                    m_lastCurrentShiftTableClearDate = today;
-                    appendToLog(QString("已自动清空当前班次表格（每天凌晨6点），共 %1 条记录").arg(rowCount), false);
-                    qInfo() << "已自动清空当前班次表格（每天凌晨6点），共" << rowCount << "条记录";
-                }
-            }
-        }
-    }
 }
 
 /**
@@ -8467,10 +8154,8 @@ void tcpClient::processHexData(const QByteArray &data, bool ackAlreadySent)
         }
     }
 
-    // 处理所有需要处理的托盘数据（同一条 78 字节报文共用一个条纹批次号，当前班次四表内多行同色）
+    // 处理所有需要处理的托盘数据
     if (!processedTrays.isEmpty()) {
-        ++m_plcShiftTableStripeEpoch;
-        const int plcStripeBatchId = m_plcShiftTableStripeEpoch;
         for (const TrayInfo& tray : processedTrays) {
             // 查找车型信息：将16进制的车型代码转换为10进制字符串进行匹配
             // tray.modelCode 已经是10进制的unsigned int值，直接转换为10进制字符串
@@ -8509,11 +8194,10 @@ void tcpClient::processHexData(const QByteArray &data, bool ackAlreadySent)
                     saveCount = 0;
                 }
 
-                // 数据始终写库并进入当前班次表（筛选只影响数据表格展示）
+                // 数据始终写库（筛选只影响数据表格展示）
                 qDebug() << QString("processHexData: 准备保存数据 - slotNoStr=%1, slotNoInt=%2, tray.slotNo=%3, isRealTray=%4")
                             .arg(slotNoInt).arg(slotNoInt).arg(tray.slotNo).arg(tray.isRealTray);
-                insertDataRecord(slotNoInt, tray.statusStr, vehicleName, vehicleCode, saveCount, currentTime, QString(), plcStripeBatchId);
-                addDataToCurrentShiftTable(slotNoInt, tray.statusStr, vehicleCode, vehicleName, saveCount, currentTime, plcStripeBatchId);
+                insertDataRecord(slotNoInt, tray.statusStr, vehicleName, vehicleCode, saveCount, currentTime);
                 appendToLog(QString("托盘%1数据已添加到表格 - %2, 车型: %3").arg(slotNoInt).arg(tray.statusStr).arg(vehicleName), false);
 
                 // 数据表格：命中当前筛选条件才插入（筛选时表格由 SQL 重建，实时行需手动校验）
@@ -8578,7 +8262,7 @@ void tcpClient::processHexData(const QByteArray &data, bool ackAlreadySent)
     }
 
     // 如果工程组页面可见且显示当前班次，更新工程组统计表格
-    if (ui->stackedWidget->currentIndex() == 4 && m_projectGroupDisplayShift == "current") {
+    if (ui->stackedWidget->currentIndex() == 3 && m_projectGroupDisplayShift == "current") {
         updateProjectGroupStatistics();
     }
 
@@ -8605,9 +8289,6 @@ void tcpClient::addDataToTable(int status1, unsigned int value1, unsigned int va
                                int status2, unsigned int value3, unsigned int value4,
                                const QString &currentTime)
 {
-    ++m_plcShiftTableStripeEpoch;
-    const int plcStripeBatchId = m_plcShiftTableStripeEpoch;
-
     // 状态字符串定义
     QString statusStr1, statusStr2;
     switch (status1) {
@@ -8685,8 +8366,7 @@ void tcpClient::addDataToTable(int status1, unsigned int value1, unsigned int va
         QTableWidgetItem* t5 = new QTableWidgetItem(currentTime);
         t5->setTextAlignment(Qt::AlignCenter);
         ui->tableWidget->setItem(0, 5, t5);
-        insertDataRecord(1, statusStr1, vehicleName1, vehicleCode1, count1, currentTime, QString(), plcStripeBatchId);
-        addDataToCurrentShiftTable(1, statusStr1, vehicleCode1, vehicleName1, count1, currentTime, plcStripeBatchId);
+        insertDataRecord(1, statusStr1, vehicleName1, vehicleCode1, count1, currentTime);
     }
     if (status1 != 0x00 && !vehicleName2.isEmpty()) {
         // 插入到第一行（最新记录在上）
@@ -8709,8 +8389,7 @@ void tcpClient::addDataToTable(int status1, unsigned int value1, unsigned int va
         QTableWidgetItem* t11 = new QTableWidgetItem(currentTime);
         t11->setTextAlignment(Qt::AlignCenter);
         ui->tableWidget->setItem(0, 5, t11);
-        insertDataRecord(2, statusStr1, vehicleName2, vehicleCode2, count2, currentTime, QString(), plcStripeBatchId);
-        addDataToCurrentShiftTable(2, statusStr1, vehicleCode2, vehicleName2, count2, currentTime, plcStripeBatchId);
+        insertDataRecord(2, statusStr1, vehicleName2, vehicleCode2, count2, currentTime);
     }
     // 添加第6字节（满托/空托）数据
     // 空托盘的数量应该为0
@@ -8736,8 +8415,7 @@ void tcpClient::addDataToTable(int status1, unsigned int value1, unsigned int va
         QTableWidgetItem* t17 = new QTableWidgetItem(currentTime);
         t17->setTextAlignment(Qt::AlignCenter);
         ui->tableWidget->setItem(0, 5, t17);
-        insertDataRecord(1, statusStr2, vehicleName3, vehicleCode3, 0, currentTime, QString(), plcStripeBatchId);
-        addDataToCurrentShiftTable(1, statusStr2, vehicleCode3, vehicleName3, 0, currentTime, plcStripeBatchId);
+        insertDataRecord(1, statusStr2, vehicleName3, vehicleCode3, 0, currentTime);
     }
     if (status2 != 0x00 && !vehicleName4.isEmpty()) {
         // 插入到第一行（最新记录在上）
@@ -8761,8 +8439,7 @@ void tcpClient::addDataToTable(int status1, unsigned int value1, unsigned int va
         QTableWidgetItem* t23 = new QTableWidgetItem(currentTime);
         t23->setTextAlignment(Qt::AlignCenter);
         ui->tableWidget->setItem(0, 5, t23);
-        insertDataRecord(2, statusStr2, vehicleName4, vehicleCode4, 0, currentTime, QString(), plcStripeBatchId);
-        addDataToCurrentShiftTable(2, statusStr2, vehicleCode4, vehicleName4, 0, currentTime, plcStripeBatchId);
+        insertDataRecord(2, statusStr2, vehicleName4, vehicleCode4, 0, currentTime);
     }
     // 记录到日志
     if ((status1 != 0x00 && (!vehicleName1.isEmpty() || !vehicleName2.isEmpty())) ||
@@ -8770,90 +8447,10 @@ void tcpClient::addDataToTable(int status1, unsigned int value1, unsigned int va
         appendToLog(QString("数据已添加到表格 - 时间: %1").arg(currentTime), false);
         
         // 如果工程组页面可见且显示当前班次，更新工程组统计表格
-        if (ui->stackedWidget->currentIndex() == 4 && m_projectGroupDisplayShift == "current") {
+        if (ui->stackedWidget->currentIndex() == 3 && m_projectGroupDisplayShift == "current") {
             updateProjectGroupStatistics();
         }
     }
-}
-
-/**
- * @brief 添加数据到当前班次表格
- * @param slotNo 滑槽号
- * @param status 状态
- * @param modelCode 车型代码
- * @param modelName 车型名称
- * @param count 数量
- * @param currentTime 时间
- * @param plcStripeBatchId 同一条 PLC 报文内多行传相同值；<0 不写 UserRole（从库加载等按行号回退着色）
- */
-void tcpClient::addDataToCurrentShiftTable(int slotNo, const QString &status, const QString &modelCode,
-                                           const QString &modelName, int count, const QString &currentTime,
-                                           int plcStripeBatchId)
-{
-    // 根据状态选择对应的表格
-    QTableWidget* targetTable = nullptr;
-    if (status == "实托盘搬入") {
-        targetTable = realTrayInTableWidget;
-    } else if (status == "实托盘搬出") {
-        targetTable = realTrayOutTableWidget;
-    } else if (status == "空托盘搬入") {
-        targetTable = emptyTrayInTableWidget;
-    } else if (status == "空托盘搬出") {
-        targetTable = emptyTrayOutTableWidget;
-    } else {
-        qWarning() << "未知状态，无法添加到表格:" << status;
-        return;
-    }
-    
-    if (!targetTable) {
-        qWarning() << QString("目标表格为空，无法添加记录: status=%1").arg(status);
-        return;
-    }
-    
-    qDebug() << QString("addDataToCurrentShiftTable: slotNo=%1, status=%2, modelName=%3, currentTime=%4")
-                .arg(slotNo).arg(status).arg(modelName).arg(currentTime);
-    
-    // 插入到第 0 行（表格最上方），与 loadCurrentShiftRecordsFromDb 中 ORDER BY time DESC 的展示顺序一致（最新在上）
-    targetTable->insertRow(0);
-    const int tableRow = 0;
-    
-    // 滑槽号（列0）
-    QTableWidgetItem* item0 = new QTableWidgetItem(QString::number(slotNo));
-    item0->setTextAlignment(Qt::AlignCenter);
-    targetTable->setItem(tableRow, 0, item0);
-    
-    // 车型代码（列1）
-    QTableWidgetItem* item1 = new QTableWidgetItem(modelCode);
-    item1->setTextAlignment(Qt::AlignCenter);
-    targetTable->setItem(tableRow, 1, item1);
-    
-    // 车型名称（列2）
-    QTableWidgetItem* item2 = new QTableWidgetItem(modelName);
-    item2->setTextAlignment(Qt::AlignCenter);
-    targetTable->setItem(tableRow, 2, item2);
-    
-    // 数量（列3）
-    QTableWidgetItem* item3 = new QTableWidgetItem(QString::number(count));
-    item3->setTextAlignment(Qt::AlignCenter);
-    targetTable->setItem(tableRow, 3, item3);
-    
-    // 时间（列4）
-    QTableWidgetItem* item4 = new QTableWidgetItem(currentTime);
-    item4->setTextAlignment(Qt::AlignCenter);
-    targetTable->setItem(tableRow, 4, item4);
-
-    if (plcStripeBatchId >= 0) {
-        const QVariant batchData(plcStripeBatchId);
-        item0->setData(Qt::UserRole, batchData);
-        item1->setData(Qt::UserRole, batchData);
-        item2->setData(Qt::UserRole, batchData);
-        item3->setData(Qt::UserRole, batchData);
-        item4->setData(Qt::UserRole, batchData);
-    }
-    
-    // 注意：数据已保存到 data_records 表，当前班次表格从 data_records 表加载，无需再次保存
-    
-    qDebug() << QString("已成功添加到当前班次表格最上方（第%1行）").arg(tableRow);
 }
 
 /**
@@ -9196,8 +8793,7 @@ void tcpClient::createDatabaseTables()
                    "model_code VARCHAR(255),"
                    "count INT,"
                    "time VARCHAR(255),"
-                   "record_source VARCHAR(16) NULL,"
-                   "plc_stripe_batch INT NULL)")) {
+                   "record_source VARCHAR(16) NULL)")) {
         qDebug() << "数据记录表创建/检查成功";
     } else {
         qWarning() << "数据记录表创建失败:" << query.lastError().text();
@@ -9212,16 +8808,6 @@ void tcpClient::createDatabaseTables()
             }
         }
     }
-    {
-        QSqlQuery alterBatch;
-        if (!alterBatch.exec("ALTER TABLE data_records ADD COLUMN plc_stripe_batch INT NULL")) {
-            const QSqlError e = alterBatch.lastError();
-            if (e.nativeErrorCode() != QLatin1String("1060")) {
-                qWarning() << "data_records 增加 plc_stripe_batch 列失败:" << e.text();
-            }
-        }
-    }
-
     // 车型绑定表
     if (query.exec("CREATE TABLE IF NOT EXISTS model_bindings ("
                    "id INT PRIMARY KEY AUTO_INCREMENT,"
@@ -9320,20 +8906,6 @@ void tcpClient::createDatabaseTables()
     // 初始化班次设置表
     initShiftConfigTable();
     
-    // 当前班次表格记录表
-    if (query.exec("CREATE TABLE IF NOT EXISTS current_shift_records ("
-                   "id INT PRIMARY KEY AUTO_INCREMENT,"
-                   "slot_no INT,"
-                   "status VARCHAR(255),"
-                   "model_code VARCHAR(255),"
-                   "model_name VARCHAR(255),"
-                   "count INT,"
-                   "time VARCHAR(255))")) {
-        qDebug() << "当前班次表格记录表创建/检查成功";
-    } else {
-        qWarning() << "当前班次表格记录表创建失败:" << query.lastError().text();
-    }
-
     // 异常记录表
     if (query.exec("CREATE TABLE IF NOT EXISTS exception_records ("
                    "id INT PRIMARY KEY AUTO_INCREMENT,"
@@ -9941,10 +9513,10 @@ int tcpClient::getSlotNoFromIndex(int slotIndex, bool isRealTray)
 }
 
 void tcpClient::insertDataRecord(int slotNo, const QString &status, const QString &modelName, const QString &modelCode, int count, const QString &currentTime,
-                                 const QString &recordSource, int plcStripeBatch) {
+                                 const QString &recordSource) {
     const QString src = recordSource.isEmpty() ? QStringLiteral("plc") : recordSource;
-    qDebug() << QString("insertDataRecord被调用: slotNo=%1, status=%2, modelName=%3, modelCode=%4, count=%5, time=%6, source=%7, stripe=%8")
-                .arg(slotNo).arg(status).arg(modelName).arg(modelCode).arg(count).arg(currentTime).arg(src).arg(plcStripeBatch);
+    qDebug() << QString("insertDataRecord被调用: slotNo=%1, status=%2, modelName=%3, modelCode=%4, count=%5, time=%6, source=%7")
+                .arg(slotNo).arg(status).arg(modelName).arg(modelCode).arg(count).arg(currentTime).arg(src);
 
     // P0：写库线程就绪时异步插入，避免堵主线程；未就绪则回退同步写（与改造前一致）
     if (m_dbWorkerReady && m_dbWorker) {
@@ -9956,8 +9528,7 @@ void tcpClient::insertDataRecord(int slotNo, const QString &status, const QStrin
             Q_ARG(QString, modelCode),
             Q_ARG(int, count),
             Q_ARG(QString, currentTime),
-            Q_ARG(QString, src),
-            Q_ARG(int, plcStripeBatch));
+            Q_ARG(QString, src));
         if (invoked) {
             return;
         }
@@ -9965,7 +9536,7 @@ void tcpClient::insertDataRecord(int slotNo, const QString &status, const QStrin
     }
 
     QSqlQuery query;
-    query.prepare("INSERT INTO data_records (slot_no, status, model_name, model_code, count, time, record_source, plc_stripe_batch) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+    query.prepare("INSERT INTO data_records (slot_no, status, model_name, model_code, count, time, record_source) VALUES (?, ?, ?, ?, ?, ?, ?)");
     query.addBindValue(slotNo);
     query.addBindValue(status);
     query.addBindValue(modelName);
@@ -9973,7 +9544,6 @@ void tcpClient::insertDataRecord(int slotNo, const QString &status, const QStrin
     query.addBindValue(count);
     query.addBindValue(currentTime);
     query.addBindValue(src);
-    query.addBindValue(plcStripeBatch >= 0 ? QVariant(plcStripeBatch) : QVariant());
     if (!query.exec()) {
         appendToLog("插入数据记录失败: " + query.lastError().text(), true);
     }
@@ -10060,18 +9630,15 @@ void tcpClient::stopWorkerThreads()
  */
 void tcpClient::deferredHeavyUiLoad()
 {
-    // 阶段1：当前班次表（PLC 写入后用户常看）
-    ensureCurrentShiftRecordsLoaded();
-
-    // 阶段2：统计便次（主界面可见信息）
+    // 统计便次在窗口显示后加载；数据表格仍在进入页面时按需加载。
     QTimer::singleShot(50, this, [this]() {
         loadStatisticsInfo();
         updateStatisticsTableDisplay();
         qDebug() << "deferredHeavyUiLoad: statistics loaded";
     });
 
-    // 数据表格、总成指示：进入对应页面或业务需要时再加载（ensure*）
-    qDebug() << "deferredHeavyUiLoad: stage1 current-shift done; assembly/data-table lazy";
+    // 总成指示已停用；数据表格进入对应页面时再加载（ensure*）。
+    qDebug() << "deferredHeavyUiLoad: assembly disabled; data-table lazy";
 }
 
 void tcpClient::ensureDataRecordsLoaded()
@@ -10081,15 +9648,6 @@ void tcpClient::ensureDataRecordsLoaded()
     }
     loadDataRecordsFromDb();
     m_dataRecordsLoaded = true;
-}
-
-void tcpClient::ensureCurrentShiftRecordsLoaded()
-{
-    if (m_currentShiftRecordsLoaded) {
-        return;
-    }
-    loadCurrentShiftRecordsFromDb();
-    m_currentShiftRecordsLoaded = true;
 }
 
 void tcpClient::ensureAssemblyIndicatorLoaded()
@@ -10481,246 +10039,6 @@ void tcpClient::clearDataRecords() {
     if (!query.exec("DELETE FROM data_records")) {
         appendToLog("清空数据记录表失败: " + query.lastError().text(), true);
     }
-}
-
-/**
- * @brief 插入当前班次表格记录到数据库
- */
-void tcpClient::insertCurrentShiftRecord(int slotNo, const QString &status, const QString &modelCode, const QString &modelName, int count, const QString &currentTime)
-{
-    QSqlQuery query;
-    query.prepare("INSERT INTO current_shift_records (slot_no, status, model_code, model_name, count, time) VALUES (?, ?, ?, ?, ?, ?)");
-    query.addBindValue(slotNo);
-    query.addBindValue(status);
-    query.addBindValue(modelCode);
-    query.addBindValue(modelName);
-    query.addBindValue(count);
-    query.addBindValue(currentTime);
-    if (!query.exec()) {
-        appendToLog("插入当前班次表格记录失败: " + query.lastError().text(), true);
-        qWarning() << "插入当前班次表格记录失败:" << query.lastError().text();
-    }
-}
-
-/**
- * @brief 从数据库删除当前班次表格记录
- */
-void tcpClient::deleteCurrentShiftRecord(int slotNo, const QString &status, const QString &modelCode, const QString &modelName, int count, const QString &currentTime)
-{
-    QSqlQuery query;
-    query.prepare("DELETE FROM current_shift_records WHERE slot_no = ? AND status = ? AND model_code = ? AND model_name = ? AND count = ? AND time = ?");
-    query.addBindValue(slotNo);
-    query.addBindValue(status);
-    query.addBindValue(modelCode);
-    query.addBindValue(modelName);
-    query.addBindValue(count);
-    query.addBindValue(currentTime);
-    if (!query.exec()) {
-        appendToLog("删除当前班次表格记录失败: " + query.lastError().text(), true);
-        qWarning() << "删除当前班次表格记录失败:" << query.lastError().text();
-    }
-}
-
-/**
- * @brief 清空当前班次表格数据库记录
- */
-void tcpClient::clearCurrentShiftRecords()
-{
-    QSqlQuery query;
-    if (!query.exec("DELETE FROM current_shift_records")) {
-        appendToLog("清空当前班次表格记录失败: " + query.lastError().text(), true);
-        qWarning() << "清空当前班次表格记录失败:" << query.lastError().text();
-    }
-}
-
-/**
- * @brief 从数据库加载当前班次表格记录
- * 从数据表格（data_records）加载数据，并根据时间过滤当前班次
- */
-void tcpClient::loadCurrentShiftRecordsFromDb()
-{
-    QSqlDatabase db = QSqlDatabase::database();
-    if (!db.isOpen()) {
-        qDebug() << "数据库未打开，跳过加载当前班次表格";
-        return;
-    }
-    // 清空所有表格
-    if (realTrayInTableWidget) realTrayInTableWidget->setRowCount(0);
-    if (realTrayOutTableWidget) realTrayOutTableWidget->setRowCount(0);
-    if (emptyTrayInTableWidget) emptyTrayInTableWidget->setRowCount(0);
-    if (emptyTrayOutTableWidget) emptyTrayOutTableWidget->setRowCount(0);
-    
-    // 检查表格是否已创建
-    if (!realTrayInTableWidget || !realTrayOutTableWidget || 
-        !emptyTrayInTableWidget || !emptyTrayOutTableWidget) {
-        qWarning() << "表格未创建，无法加载记录";
-        return;
-    }
-    
-    // 如果班次设置未加载，先加载
-    if (!m_shiftConfigLoaded) {
-        loadShiftConfig();
-    }
-    
-    // 获取当前班次
-    QString currentShift = getCurrentShift();
-    QDateTime now = QDateTime::currentDateTime();
-    QDate today = now.date();
-    
-    // 计算当前班次的时间范围（使用数据库中的班次设置）
-    QDateTime shiftStartTime, shiftEndTime;
-    if (currentShift == "白班") {
-        // 白班：当天 dayShiftStart - dayShiftEnd
-        shiftStartTime = QDateTime(today, m_dayShiftStart);
-        shiftEndTime = QDateTime(today, m_dayShiftEnd);
-    } else {
-        // 夜班：当天 nightShiftStart - 次日 nightShiftEnd（需要加载当天和隔天的数据）
-        shiftStartTime = QDateTime(today, m_nightShiftStart);
-        shiftEndTime = QDateTime(today.addDays(1), m_nightShiftEnd);
-    }
-    
-    // 从数据表格按日期预过滤（避免全表），再用与原先相同的班次时间逻辑精确筛选
-    QSqlQuery query;
-    if (currentShift == QStringLiteral("白班")) {
-        query.prepare(QStringLiteral(
-            "SELECT slot_no, status, model_name, model_code, count, time, record_source, plc_stripe_batch "
-            "FROM data_records "
-            "WHERE time LIKE ? "
-            "AND (record_source IS NULL OR record_source = '' OR record_source = 'plc') "
-            "ORDER BY time DESC"));
-        query.addBindValue(today.toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral("%"));
-    } else {
-        query.prepare(QStringLiteral(
-            "SELECT slot_no, status, model_name, model_code, count, time, record_source, plc_stripe_batch "
-            "FROM data_records "
-            "WHERE (time LIKE ? OR time LIKE ?) "
-            "AND (record_source IS NULL OR record_source = '' OR record_source = 'plc') "
-            "ORDER BY time DESC"));
-        query.addBindValue(today.toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral("%"));
-        query.addBindValue(today.addDays(1).toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral("%"));
-    }
-
-    if (!query.exec()) {
-        appendToLog(QString("查询数据表格记录失败: %1").arg(query.lastError().text()), true);
-        qWarning() << "查询数据表格记录失败:" << query.lastError().text();
-        return;
-    }
-
-    const QList<QTableWidget*> shiftTables = {
-        realTrayInTableWidget, realTrayOutTableWidget,
-        emptyTrayInTableWidget, emptyTrayOutTableWidget
-    };
-    for (QTableWidget *t : shiftTables) {
-        if (t) {
-            t->setUpdatesEnabled(false);
-        }
-    }
-
-    int loadedCount = 0;
-    while (query.next()) {
-        int slotNo = query.value(0).toInt();
-        QString status = query.value(1).toString();
-        QString modelName = query.value(2).toString();
-        QString modelCode = query.value(3).toString();
-        int count = query.value(4).toInt();
-        QString timeStr = query.value(5).toString();
-        const QVariant stripeVar = query.value(7);
-
-        // 解析记录时间并做与原先一致的班次边界校验（防御 VARCHAR 时间格式差异）
-        QDateTime recordDateTime = QDateTime::fromString(timeStr, "yyyy-MM-dd HH:mm:ss");
-        if (!recordDateTime.isValid()) {
-            recordDateTime = QDateTime::fromString(timeStr, "yyyy-MM-dd hh:mm:ss");
-        }
-        if (!recordDateTime.isValid()) {
-            continue;
-        }
-
-        bool isInShift = false;
-        if (currentShift == "白班") {
-            isInShift = (recordDateTime.date() == today
-                         && recordDateTime >= shiftStartTime
-                         && recordDateTime < shiftEndTime);
-        } else {
-            QDate recordDate = recordDateTime.date();
-            if (recordDate == today || recordDate == today.addDays(1)) {
-                isInShift = (recordDateTime >= shiftStartTime && recordDateTime < shiftEndTime);
-            }
-        }
-        if (!isInShift) {
-            continue;
-        }
-
-        // 根据状态选择对应的表格
-        QTableWidget* targetTable = nullptr;
-        if (status == "实托盘搬入") {
-            targetTable = realTrayInTableWidget;
-        } else if (status == "实托盘搬出") {
-            targetTable = realTrayOutTableWidget;
-        } else if (status == "空托盘搬入") {
-            targetTable = emptyTrayInTableWidget;
-        } else if (status == "空托盘搬出") {
-            targetTable = emptyTrayOutTableWidget;
-        } else {
-            qWarning() << "未知状态，跳过记录:" << status;
-            continue;
-        }
-
-        if (!targetTable) {
-            continue;
-        }
-
-        int row = targetTable->rowCount();
-        targetTable->insertRow(row);
-
-        // 滑槽号（列0）
-        QTableWidgetItem* item0 = new QTableWidgetItem(QString::number(slotNo));
-        item0->setTextAlignment(Qt::AlignCenter);
-        targetTable->setItem(row, 0, item0);
-
-        // 车型代码（列1）
-        QTableWidgetItem* item1 = new QTableWidgetItem(modelCode);
-        item1->setTextAlignment(Qt::AlignCenter);
-        targetTable->setItem(row, 1, item1);
-
-        // 车型名称（列2）
-        QTableWidgetItem* item2 = new QTableWidgetItem(modelName);
-        item2->setTextAlignment(Qt::AlignCenter);
-        targetTable->setItem(row, 2, item2);
-
-        // 数量（列3）
-        QTableWidgetItem* item3 = new QTableWidgetItem(QString::number(count));
-        item3->setTextAlignment(Qt::AlignCenter);
-        targetTable->setItem(row, 3, item3);
-
-        // 时间（列4）
-        QTableWidgetItem* item4 = new QTableWidgetItem(timeStr);
-        item4->setTextAlignment(Qt::AlignCenter);
-        targetTable->setItem(row, 4, item4);
-
-        if (!stripeVar.isNull()) {
-            bool ok = false;
-            const int batch = stripeVar.toInt(&ok);
-            if (ok) {
-                const QVariant bd(batch);
-                item0->setData(Qt::UserRole, bd);
-                item1->setData(Qt::UserRole, bd);
-                item2->setData(Qt::UserRole, bd);
-                item3->setData(Qt::UserRole, bd);
-                item4->setData(Qt::UserRole, bd);
-            }
-        }
-
-        loadedCount++;
-    }
-
-    for (QTableWidget *t : shiftTables) {
-        if (t) {
-            t->setUpdatesEnabled(true);
-        }
-    }
-
-    m_currentShiftRecordsLoaded = true;
-    qDebug() << QString("当前班次表格已从数据表格加载（当前班次：%1），共%2条记录").arg(currentShift).arg(loadedCount);
 }
 
 void tcpClient::loadModelBindingsFromDb() {
@@ -14309,7 +13627,7 @@ void tcpClient::updateServerConnectionStatus(bool connected)
 /**
  * @brief 处理单个JSON对象
  * @param jsonString JSON字符串
- * @param saveToTable 是否保存到数据表格和当前班次表格（默认true）
+ * @param saveToTable 是否保存并显示到数据表格（默认true）
  * @return 是否处理成功
  */
 bool tcpClient::processSingleJsonObject(const QString &jsonString, bool saveToTable)
@@ -14447,7 +13765,7 @@ bool tcpClient::processSingleJsonObject(const QString &jsonString, bool saveToTa
         appendToLog(QString("滑槽指令数据已添加到表格 - %1, 车型: %2").arg(status).arg(modelName), false);
         
         // 如果工程组页面可见且显示当前班次，更新工程组统计表格
-        if (ui->stackedWidget->currentIndex() == 4 && m_projectGroupDisplayShift == "current") {
+        if (ui->stackedWidget->currentIndex() == 3 && m_projectGroupDisplayShift == "current") {
             updateProjectGroupStatistics();
         }
     }
@@ -15822,7 +15140,7 @@ int tcpClient::findCompleteJsonObject(const QByteArray &buffer)
 /**
  * @brief 处理服务端JSON数据（支持多个连续的JSON对象）
  * @param data JSON数据
- * @param saveToTable 是否保存到数据表格和当前班次表格（默认true）
+ * @param saveToTable 是否保存并显示到数据表格（默认true）
  */
 void tcpClient::processServerJsonData(const QByteArray &data, bool saveToTable)
 {
@@ -17198,7 +16516,7 @@ void tcpClient::initShiftTable()
 /**
  * @brief 检查班次变化
  * 根据数据库中的班次设置，在班次切换时间保存记录并清零
- * 班次切换时会自动重新加载当前班次表格
+ * 班次切换时会重置统计并刷新仍在使用的班次数据
  */
 void tcpClient::checkShiftChange()
 {
@@ -17239,10 +16557,6 @@ void tcpClient::checkShiftChange()
         }
         updateTotalCountDisplay();
         saveStatisticsInfo();
-        
-        // 重新加载当前班次表格（从数据表格加载当前班次数据）
-        loadCurrentShiftRecordsFromDb();
-        appendToLog(QString("班次切换：已重新加载当前班次表格（%1数据）").arg(currentShift), false);
         
         // 如果当前正在显示总成指示表页面且是当前表格模式，清空UI并重新加载
         if (ui->stackedWidget->currentIndex() == 5 && !m_isHistoryTableMode && assemblyIndicatorTable) {
@@ -17343,10 +16657,6 @@ void tcpClient::checkShiftChange()
         }
         updateTotalCountDisplay();
         saveStatisticsInfo();
-        
-        // 重新加载当前班次表格（从数据表格加载当前班次数据）
-        loadCurrentShiftRecordsFromDb();
-        appendToLog(QString("班次切换：已重新加载当前班次表格（%1数据）").arg(currentShift), false);
         
         // 清空总成指示表当前班次的数据（数据库）
         // 夜班可能跨天，需要判断日期
@@ -17589,7 +16899,6 @@ void tcpClient::saveShiftConfig()
                 .arg(m_nightShiftEnd.toString("HH:mm"));
     
     // 刷新相关表格（根据新的班次设置重新加载数据）
-    loadCurrentShiftRecordsFromDb();  // 刷新当前班次表格
     loadExceptionRecords();           // 刷新异常记录表格
     updateProjectGroupStatistics();   // 刷新工程组记录表格
     
@@ -18638,15 +17947,6 @@ void tcpClient::clearProjectGroupSideCounts(const QString &status, const QString
         db.rollback();
         appendToLog(QStringLiteral("清空%1失败：无法删除人工修正数量").arg(sideTitle), true);
         return;
-    }
-
-    // 若清空的是当前班次，同步清空对应当前班次表 UI
-    if (m_projectGroupDisplayShift == QStringLiteral("current")) {
-        if (status == QStringLiteral("实托盘搬出") && realTrayOutTableWidget) {
-            realTrayOutTableWidget->setRowCount(0);
-        } else if (status == QStringLiteral("空托盘搬入") && emptyTrayInTableWidget) {
-            emptyTrayInTableWidget->setRowCount(0);
-        }
     }
 
     m_lastProjectGroupPayload.clear(); // 让下次上报重新推送
