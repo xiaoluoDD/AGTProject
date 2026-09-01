@@ -270,7 +270,8 @@ private:
     void appendProductionInstructionInTransitRow(QTableWidget *table, const QStringList &vehicles,
                                                  bool isPlcSide); ///< 上路途区追加一行（未满往下写，满则挤掉第1行）
     void appendRealTrayOutToInTransit(const QStringList &vehicles); ///< 左侧「实托盘搬出」表写入
-    void appendEmptyTrayReturnToInTransit(const QStringList &vehicles); ///< 右侧「空托盘返回」由PLC空托盘搬入写入
+    void appendEmptyTrayReturnToInTransit(const QString &mapping, const QString &productionLine,
+                                          const QStringList &vehicles); ///< 确认生产指示后，将映射、产线和车型滚动写入右侧「空托盘返回」底行
     void clearProductionInstructionServerRow(int row); ///< 清空生产指示指定工作行
     void clearProductionInstructionPlcWorkRow(int row); ///< 清空PLC指定工作行及对比状态
     bool saveProductionInstructionServerRowToHistory(int row); ///< 保存单行生产指示到历史
@@ -508,7 +509,7 @@ private:
     QPushButton* pushButtonProductionInstructionComparePage; ///< 生产指示对比页面按钮
     QWidget* productionInstructionComparePage; ///< 生产指示对比页面
     QTableWidget* m_productionInstructionServerInTransitTable; ///< 生产指示-服务端路上区（序号+3车型）
-    QTableWidget* m_productionInstructionPlcInTransitTable; ///< 生产指示-PLC路上区（序号+3车型）
+    QTableWidget* m_productionInstructionPlcInTransitTable; ///< 空托盘返回区（序号+映射+产线+3车型）
     QTableWidget* m_productionInstructionServerTable; ///< 生产指示-服务端工作区（序号+产线+3车型+确认）
     QTableWidget* m_productionInstructionPlcTable; ///< 生产指示-PLC工作区（序号+产线+3车型）
     QTableWidget* m_productionInstructionErrorTable; ///< 生产指示对比-右侧报错记录（序号+时间+信息）

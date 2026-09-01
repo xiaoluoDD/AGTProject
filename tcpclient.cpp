@@ -86,12 +86,20 @@ constexpr int kPlcVehicleLast = kPlcVehicle3;
 constexpr int kInTransitRowCount = 7;
 constexpr int kDataStartRow = 0; ///< 工作表从第0行开始
 constexpr int kWorkDbSeqOffset = 8; ///< 工作表 row0 对应库 seq_no=8（1-7 为路上区）
-// 路上区表列：序号 | 车型1 | 车型2 | 车型3
+// 左侧实托盘搬出表列：序号 | 车型1 | 车型2 | 车型3
 constexpr int kInTransitVehicle1 = 1;
 constexpr int kInTransitVehicle2 = 2;
 constexpr int kInTransitVehicle3 = 3;
 constexpr int kInTransitVehicleFirst = kInTransitVehicle1;
 constexpr int kInTransitVehicleLast = kInTransitVehicle3;
+// 右侧空托盘返回表列：序号 | 映射 | 产线 | 车型1 | 车型2 | 车型3
+constexpr int kPlcInTransitMapping = 1;
+constexpr int kPlcInTransitProductionLine = 2;
+constexpr int kPlcInTransitVehicle1 = 3;
+constexpr int kPlcInTransitVehicle2 = 4;
+constexpr int kPlcInTransitVehicle3 = 5;
+constexpr int kPlcInTransitVehicleFirst = kPlcInTransitVehicle1;
+constexpr int kPlcInTransitVehicleLast = kPlcInTransitVehicle3;
 
 QString formatProductionLineFromJson(const QJsonValue &lineValue)
 {
@@ -2200,30 +2208,47 @@ void tcpClient::setupProductionInstructionComparePage()
     };
 
     auto initInTransitTable = [kInTransitRows, makeSeqItem, configureTableRows](QTableWidget **outTable,
-                                                                               QWidget *parent) {
+                                                                               QWidget *parent,
+                                                                               bool withMappingAndLine) {
         *outTable = new QTableWidget(parent);
-        (*outTable)->setColumnCount(4);
+        (*outTable)->setColumnCount(withMappingAndLine ? 6 : 4);
         (*outTable)->setRowCount(kInTransitRows);
-        (*outTable)->setHorizontalHeaderLabels(QStringList()
-                                               << QStringLiteral("序号") << QStringLiteral("车型1")
-                                               << QStringLiteral("车型2") << QStringLiteral("车型3"));
+        if (withMappingAndLine) {
+            (*outTable)->setHorizontalHeaderLabels(
+                QStringList() << QStringLiteral("序号") << QStringLiteral("映射") << QStringLiteral("产线")
+                              << QStringLiteral("车型1") << QStringLiteral("车型2") << QStringLiteral("车型3"));
+        } else {
+            (*outTable)->setHorizontalHeaderLabels(QStringList()
+                                                   << QStringLiteral("序号") << QStringLiteral("车型1")
+                                                   << QStringLiteral("车型2") << QStringLiteral("车型3"));
+        }
         (*outTable)->verticalHeader()->setVisible(false);
         (*outTable)->setAlternatingRowColors(false);
         (*outTable)->setEditTriggers(QAbstractItemView::NoEditTriggers);
         (*outTable)->setSelectionMode(QAbstractItemView::NoSelection);
         (*outTable)->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Fixed);
         (*outTable)->setColumnWidth(0, 50);
-        (*outTable)->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-        (*outTable)->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
-        (*outTable)->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
+        if (withMappingAndLine) {
+            (*outTable)->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Fixed);
+            (*outTable)->setColumnWidth(1, 50);
+            (*outTable)->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Fixed);
+            (*outTable)->setColumnWidth(2, 50);
+            for (int col = ProductionInstructionColumn::kPlcInTransitVehicleFirst;
+                 col <= ProductionInstructionColumn::kPlcInTransitVehicleLast; ++col) {
+                (*outTable)->horizontalHeader()->setSectionResizeMode(col, QHeaderView::Stretch);
+            }
+        } else {
+            for (int col = ProductionInstructionColumn::kInTransitVehicleFirst;
+                 col <= ProductionInstructionColumn::kInTransitVehicleLast; ++col) {
+                (*outTable)->horizontalHeader()->setSectionResizeMode(col, QHeaderView::Stretch);
+            }
+        }
         configureTableRows(*outTable);
         (*outTable)->setFixedHeight(28 * kInTransitRows + 36);
         (*outTable)->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         for (int row = 0; row < kInTransitRows; ++row) {
             (*outTable)->setItem(row, 0, makeSeqItem(row));
-            for (int c = ProductionInstructionColumn::kInTransitVehicleFirst;
-                 c <= ProductionInstructionColumn::kInTransitVehicleLast;
-                 ++c) {
+            for (int c = 1; c < (*outTable)->columnCount(); ++c) {
                 QTableWidgetItem *item = new QTableWidgetItem(QString());
                 item->setTextAlignment(Qt::AlignCenter);
                 (*outTable)->setItem(row, c, item);
@@ -2322,7 +2347,7 @@ void tcpClient::setupProductionInstructionComparePage()
     serverInTransitHeader->addStretch();
     serverInTransitHeader->addWidget(serverInTransitClearButton);
     serverLayout->addLayout(serverInTransitHeader);
-    initInTransitTable(&m_productionInstructionServerInTransitTable, serverGroup);
+    initInTransitTable(&m_productionInstructionServerInTransitTable, serverGroup, false);
     serverLayout->addWidget(m_productionInstructionServerInTransitTable, 0);
     connect(m_productionInstructionServerInTransitTable, &QTableWidget::cellDoubleClicked, this,
             &tcpClient::onProductionInstructionServerInTransitCellDoubleClicked);
@@ -2366,7 +2391,7 @@ void tcpClient::setupProductionInstructionComparePage()
     plcInTransitHeader->addStretch();
     plcInTransitHeader->addWidget(plcInTransitClearButton);
     plcLayout->addLayout(plcInTransitHeader);
-    initInTransitTable(&m_productionInstructionPlcInTransitTable, plcGroup);
+    initInTransitTable(&m_productionInstructionPlcInTransitTable, plcGroup, true);
     plcLayout->addWidget(m_productionInstructionPlcInTransitTable, 0);
     connect(m_productionInstructionPlcInTransitTable, &QTableWidget::cellDoubleClicked, this,
             &tcpClient::onProductionInstructionPlcInTransitCellDoubleClicked);
@@ -3127,16 +3152,49 @@ void tcpClient::appendRealTrayOutToInTransit(const QStringList &vehicles)
     }
 }
 
-void tcpClient::appendEmptyTrayReturnToInTransit(const QStringList &vehicles)
+void tcpClient::appendEmptyTrayReturnToInTransit(const QString &mapping,
+                                                 const QString &productionLine,
+                                                 const QStringList &vehicles)
 {
     if (!m_productionInstructionPlcInTransitTable) {
         return;
     }
-    appendProductionInstructionInTransitRow(m_productionInstructionPlcInTransitTable, vehicles, true);
-    if (!saveProductionInstructionPlcToDb()) {
-        loadProductionInstructionPlcFromDb();
-        appendToLog(QStringLiteral("保存空托盘返回路途车型失败，表格已从数据库恢复"), true);
+
+    // 空托盘返回固定以最新记录在最下方展示：每次确认先整体上移，再写第7行。
+    shiftProductionInstructionPlcInTransitCompareStatusesUp();
+    for (int row = 0; row < ProductionInstructionColumn::kInTransitRowCount - 1; ++row) {
+        for (int col = ProductionInstructionColumn::kPlcInTransitMapping;
+             col <= ProductionInstructionColumn::kPlcInTransitVehicleLast; ++col) {
+            QTableWidgetItem *source = m_productionInstructionPlcInTransitTable->item(row + 1, col);
+            QTableWidgetItem *target = m_productionInstructionPlcInTransitTable->item(row, col);
+            if (!target) {
+                target = new QTableWidgetItem();
+                target->setTextAlignment(Qt::AlignCenter);
+                m_productionInstructionPlcInTransitTable->setItem(row, col, target);
+            }
+            target->setText(source ? source->text().trimmed() : QString());
+        }
     }
+
+    const int targetRow = ProductionInstructionColumn::kInTransitRowCount - 1;
+    const auto setCell = [this, targetRow](int column, const QString &text) {
+        QTableWidgetItem *item = m_productionInstructionPlcInTransitTable->item(targetRow, column);
+        if (!item) {
+            item = new QTableWidgetItem();
+            item->setTextAlignment(Qt::AlignCenter);
+            m_productionInstructionPlcInTransitTable->setItem(targetRow, column, item);
+        }
+        item->setText(text.trimmed());
+    };
+
+    setCell(ProductionInstructionColumn::kPlcInTransitMapping, mapping);
+    setCell(ProductionInstructionColumn::kPlcInTransitProductionLine, productionLine);
+    for (int i = 0; i < 3; ++i) {
+        setCell(ProductionInstructionColumn::kPlcInTransitVehicleFirst + i, vehicles.value(i));
+    }
+    m_productionInstructionPlcInTransitSuccessRows.remove(targetRow);
+    m_productionInstructionPlcInTransitFailedRows.remove(targetRow);
+    refreshProductionInstructionInTransitRowStatuses();
 }
 
 void tcpClient::handleProductionInstructionCompareSuccess(int workRow, int compareStatus)
@@ -3287,8 +3345,8 @@ void tcpClient::applyProductionInstructionPlcInTransitRowStatus(int row)
         rowBrush = QBrush(kMatchFailedColor);
     }
 
-    for (int col = ProductionInstructionColumn::kInTransitVehicleFirst;
-         col <= ProductionInstructionColumn::kInTransitVehicleLast;
+    for (int col = ProductionInstructionColumn::kPlcInTransitMapping;
+         col <= ProductionInstructionColumn::kPlcInTransitVehicleLast;
          ++col) {
         QTableWidgetItem *item = m_productionInstructionPlcInTransitTable->item(row, col);
         if (!item) {
@@ -4096,11 +4154,12 @@ void tcpClient::onProductionInstructionServerRowConfirmed(int row)
         return;
     }
 
+    appendEmptyTrayReturnToInTransit(sequenceNo, productionLine, names);
     applyProductionInstructionServerRowStatus(row);
     saveProductionInstructionServerToDb();
     saveProductionInstructionPlcToDb();
 
-    appendToLog(QStringLiteral("生产指示对比：序号 %1 已确认，按序写入空托盘车型第 %2 行（映射=%3，产线 %4 / %5 / %6 / %7）")
+    appendToLog(QStringLiteral("生产指示对比：序号 %1 已确认，写入车型对比第 %2 行，并同步滚动写入空托盘返回底行（映射=%3，产线 %4 / %5 / %6 / %7）")
                     .arg(sequenceNo)
                     .arg(plcTargetRow + 1)
                     .arg(sequenceNo)
@@ -4501,8 +4560,8 @@ void tcpClient::onProductionInstructionPlcInTransitCellDoubleClicked(int row, in
         || row >= ProductionInstructionColumn::kInTransitRowCount) {
         return;
     }
-    if (column < ProductionInstructionColumn::kInTransitVehicleFirst
-        || column > ProductionInstructionColumn::kInTransitVehicleLast) {
+    if (column < ProductionInstructionColumn::kPlcInTransitVehicleFirst
+        || column > ProductionInstructionColumn::kPlcInTransitVehicleLast) {
         return;
     }
 
@@ -4522,7 +4581,7 @@ void tcpClient::onProductionInstructionPlcInTransitCellDoubleClicked(int row, in
 
     QVBoxLayout *layout = new QVBoxLayout(&dialog);
     const QString columnName = QStringLiteral("车型%1")
-                                   .arg(column - ProductionInstructionColumn::kInTransitVehicleFirst + 1);
+                                   .arg(column - ProductionInstructionColumn::kPlcInTransitVehicleFirst + 1);
     int seqNo = row + 1;
     if (QTableWidgetItem *seqItem = m_productionInstructionPlcInTransitTable->item(row, 0)) {
         const int parsedSeq = seqItem->text().trimmed().toInt();
@@ -4752,8 +4811,8 @@ void tcpClient::clearProductionInstructionPlcInTransitTable(bool persist)
         return;
     }
     for (int row = 0; row < ProductionInstructionColumn::kInTransitRowCount; ++row) {
-        for (int col = ProductionInstructionColumn::kInTransitVehicleFirst;
-             col <= ProductionInstructionColumn::kInTransitVehicleLast;
+        for (int col = ProductionInstructionColumn::kPlcInTransitMapping;
+             col <= ProductionInstructionColumn::kPlcInTransitVehicleLast;
              ++col) {
             QTableWidgetItem *item = m_productionInstructionPlcInTransitTable->item(row, col);
             if (!item) {
@@ -5645,7 +5704,7 @@ bool tcpClient::saveProductionInstructionPlcToDb(bool manageTransaction)
         "INSERT INTO production_instruction_plc (seq_no, mapped_seq, production_line, vehicle1, vehicle2, "
         "vehicle3, pending_compare, record_time, compare_status, input_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
 
-    // 路上区：seq 1-7（无映射）
+    // 空托盘返回区：seq 1-7，保存确认时带入的映射、产线和车型。
     for (int row = 0; row < ProductionInstructionColumn::kInTransitRowCount; ++row) {
         auto cellText = [this, row](int col) {
             QTableWidgetItem *item = m_productionInstructionPlcInTransitTable->item(row, col);
@@ -5660,15 +5719,16 @@ bool tcpClient::saveProductionInstructionPlcToDb(bool manageTransaction)
         }
 
         insQuery.addBindValue(row + 1);
-        insQuery.addBindValue(QVariant());
-        insQuery.addBindValue(QString());
-        insQuery.addBindValue(cellText(ProductionInstructionColumn::kInTransitVehicle1));
-        insQuery.addBindValue(cellText(ProductionInstructionColumn::kInTransitVehicle2));
-        insQuery.addBindValue(cellText(ProductionInstructionColumn::kInTransitVehicle3));
+        const QString mapping = cellText(ProductionInstructionColumn::kPlcInTransitMapping);
+        insQuery.addBindValue(mapping.isEmpty() ? QVariant() : QVariant(mapping.toInt()));
+        insQuery.addBindValue(cellText(ProductionInstructionColumn::kPlcInTransitProductionLine));
+        insQuery.addBindValue(cellText(ProductionInstructionColumn::kPlcInTransitVehicle1));
+        insQuery.addBindValue(cellText(ProductionInstructionColumn::kPlcInTransitVehicle2));
+        insQuery.addBindValue(cellText(ProductionInstructionColumn::kPlcInTransitVehicle3));
         insQuery.addBindValue(0);
         insQuery.addBindValue(QString());
         insQuery.addBindValue(compareStatus);
-        insQuery.addBindValue(QString());
+        insQuery.addBindValue(mapping.isEmpty() ? QString() : kPlcInputSourceConfirm);
         if (!insQuery.exec()) {
             appendToLog(QStringLiteral("保存生产指示PLC路上区第 %1 行失败: %2")
                             .arg(row + 1)
@@ -5786,8 +5846,8 @@ void tcpClient::loadProductionInstructionPlcFromDb()
     m_productionInstructionPlcRowTimes.clear();
 
     for (int row = 0; row < ProductionInstructionColumn::kInTransitRowCount; ++row) {
-        for (int col = ProductionInstructionColumn::kInTransitVehicleFirst;
-             col <= ProductionInstructionColumn::kInTransitVehicleLast;
+        for (int col = ProductionInstructionColumn::kPlcInTransitMapping;
+             col <= ProductionInstructionColumn::kPlcInTransitVehicleLast;
              ++col) {
             if (QTableWidgetItem *item = m_productionInstructionPlcInTransitTable->item(row, col)) {
                 item->setText(QString());
@@ -5834,9 +5894,40 @@ void tcpClient::loadProductionInstructionPlcFromDb()
         }
 
         if (seqNo >= 1 && seqNo <= ProductionInstructionColumn::kInTransitRowCount) {
+            // 旧版本由空托盘搬入写入的路上区记录没有 confirm 来源标记，升级后不再显示。
+            const QString inputSource = inputSourceIdx >= 0
+                                            ? query.value(inputSourceIdx).toString().trimmed()
+                                            : QString();
+            if (inputSource != kPlcInputSourceConfirm) {
+                continue;
+            }
             const int row = seqNo - 1;
+            QTableWidgetItem *mappingItem =
+                m_productionInstructionPlcInTransitTable->item(
+                    row, ProductionInstructionColumn::kPlcInTransitMapping);
+            if (!mappingItem) {
+                mappingItem = new QTableWidgetItem();
+                mappingItem->setTextAlignment(Qt::AlignCenter);
+                m_productionInstructionPlcInTransitTable->setItem(
+                    row, ProductionInstructionColumn::kPlcInTransitMapping, mappingItem);
+            }
+            mappingItem->setText(mappedSeqIdx >= 0 && !query.value(mappedSeqIdx).isNull()
+                                     ? QString::number(query.value(mappedSeqIdx).toInt())
+                                     : QString());
+
+            QTableWidgetItem *lineItem =
+                m_productionInstructionPlcInTransitTable->item(
+                    row, ProductionInstructionColumn::kPlcInTransitProductionLine);
+            if (!lineItem) {
+                lineItem = new QTableWidgetItem();
+                lineItem->setTextAlignment(Qt::AlignCenter);
+                m_productionInstructionPlcInTransitTable->setItem(
+                    row, ProductionInstructionColumn::kPlcInTransitProductionLine, lineItem);
+            }
+            lineItem->setText(query.value(1).toString());
+
             for (int i = 0; i < 3; ++i) {
-                const int col = ProductionInstructionColumn::kInTransitVehicleFirst + i;
+                const int col = ProductionInstructionColumn::kPlcInTransitVehicleFirst + i;
                 QTableWidgetItem *item = m_productionInstructionPlcInTransitTable->item(row, col);
                 if (!item) {
                     item = new QTableWidgetItem();
@@ -5845,7 +5936,6 @@ void tcpClient::loadProductionInstructionPlcFromDb()
                 }
                 item->setText(query.value(2 + i).toString());
             }
-            setPlcInputSource(m_productionInstructionPlcInTransitTable, row, QString());
             if (compareStatus == 2) {
                 m_productionInstructionPlcInTransitSuccessRows.insert(row);
             } else if (compareStatus == 3) {
@@ -8071,7 +8161,7 @@ void tcpClient::processHexData(const QByteArray &data, bool ackAlreadySent)
         }
     }
 
-    // 空托盘搬入仅做工作区对比（右侧「空托盘返回」由 ED「空托盘搬出」写入）
+    // 空托盘搬入仅用于工作区车型对比，不再写入右侧「空托盘返回」。
     QStringList emptyTrayInBatchModels;
     bool allEmptyTrayMoveIn = true;
     emptyTrayInBatchModels.reserve(3);
@@ -8119,12 +8209,11 @@ void tcpClient::processHexData(const QByteArray &data, bool ackAlreadySent)
         }
     }
 
-    // 实托盘搬出和空托盘搬入均在 5 秒防重复之后追加，避免 PLC 重发报文造成重复行。
+    // 实托盘搬出在 5 秒防重复之后追加，避免 PLC 重发报文造成重复行。
+    // 空托盘返回改由生产指示发送确认写入，不再跟随空托盘搬入指令。
     if (!processedTrays.isEmpty()) {
         QStringList deduplicatedRealTrayOutModels(3, QString());
-        QStringList deduplicatedEmptyTrayInModels(3, QString());
         bool hasDeduplicatedRealTrayOut = false;
-        bool hasDeduplicatedEmptyTrayIn = false;
         for (const TrayInfo &tray : processedTrays) {
             if (tray.modelCode == 0) {
                 continue;
@@ -8139,19 +8228,10 @@ void tcpClient::processHexData(const QByteArray &data, bool ackAlreadySent)
                     deduplicatedRealTrayOutModels[index] = modelName;
                     hasDeduplicatedRealTrayOut = true;
                 }
-            } else if (!tray.isRealTray && tray.statusStr == QStringLiteral("空托盘搬入")) {
-                const int index = tray.slotNo - 4;
-                if (index >= 0 && index < deduplicatedEmptyTrayInModels.size()) {
-                    deduplicatedEmptyTrayInModels[index] = modelName;
-                    hasDeduplicatedEmptyTrayIn = true;
-                }
             }
         }
         if (hasDeduplicatedRealTrayOut) {
             appendRealTrayOutToInTransit(deduplicatedRealTrayOutModels);
-        }
-        if (hasDeduplicatedEmptyTrayIn) {
-            appendEmptyTrayReturnToInTransit(deduplicatedEmptyTrayInModels);
         }
     }
 
