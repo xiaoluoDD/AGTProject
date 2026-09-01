@@ -4079,16 +4079,18 @@ void tcpClient::loadProductionInstructionPlcPendingReportsFromDb()
     m_productionInstructionPlcPendingReports.clear();
     m_productionInstructionPlcExceptionReport.clear();
     m_productionInstructionPlcExceptionRow = -1;
+    m_productionInstructionPlcComparePaused = false;
     while (query.next()) {
         const QStringList report = {query.value(0).toString(), query.value(1).toString(), query.value(2).toString()};
         if (query.value(4).toInt() != 0) {
             m_productionInstructionPlcExceptionReport = report;
             m_productionInstructionPlcExceptionRow = query.value(5).toInt();
-            m_productionInstructionPlcComparePaused = true;
         } else {
             m_productionInstructionPlcPendingReports.append(report);
         }
     }
+    // 重启恢复时，历史异常上下文本身不再强制暂停；只有确实存在待处理报文才显示暂停。
+    m_productionInstructionPlcComparePaused = !m_productionInstructionPlcPendingReports.isEmpty();
     updateProductionInstructionPlcCompareState();
 }
 
