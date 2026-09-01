@@ -3551,6 +3551,24 @@ void tcpClient::onProductionInstructionPlcPauseClicked()
         return;
     }
 
+    // 存在当前异常时，“继续对比”表示认可并跳过本次异常：异常行保留红色记录，
+    // 但清除当前异常上下文，随后从下一条黄色计划行继续处理后续报文。
+    if (!m_productionInstructionPlcExceptionReport.isEmpty()) {
+        const int exceptionRow = m_productionInstructionPlcExceptionRow;
+        if (exceptionRow >= ProductionInstructionColumn::kDataStartRow
+            && exceptionRow < m_productionInstructionPlcTable->rowCount()) {
+            m_productionInstructionPlcPendingCompareRows.remove(exceptionRow);
+            m_productionInstructionPlcMatchFailedRows.insert(exceptionRow);
+            applyProductionInstructionPlcRowStatus(exceptionRow);
+        }
+        m_productionInstructionPlcExceptionRow = -1;
+        m_productionInstructionPlcExceptionReport.clear();
+        m_lastProductionInstructionCompareSignature.clear();
+        m_lastProductionInstructionCompareTime = QDateTime();
+        saveProductionInstructionPlcToDb();
+        appendToLog(QStringLiteral("生产指示对比：人工继续，已认可并跳过当前异常，异常行保留红色，开始处理下一条"), false);
+    }
+
     const QVector<QStringList> pendingReports = m_productionInstructionPlcPendingReports;
     m_productionInstructionPlcPendingReports.clear();
     saveProductionInstructionPlcPendingReportsToDb();
