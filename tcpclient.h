@@ -259,8 +259,8 @@ private:
     void onProductionInstructionPlcInTransitCellDoubleClicked(int row, int column); ///< 空托盘返回双击修改车型
     void onProductionInstructionServerInTransitClearClicked(); ///< 密码验证后清空实托盘搬出车型
     void onProductionInstructionPlcInTransitClearClicked(); ///< 密码验证后清空空托盘返回车型
-    void clearProductionInstructionServerInTransitTable(); ///< 清空实托盘搬出上路途表车型
-    void clearProductionInstructionPlcInTransitTable(); ///< 清空空托盘返回上路途表车型
+    void clearProductionInstructionServerInTransitTable(bool persist = true); ///< 清空实托盘搬出上路途表车型；可由外层事务统一保存
+    void clearProductionInstructionPlcInTransitTable(bool persist = true); ///< 清空空托盘返回上路途表车型；可由外层事务统一保存
     void applyProductionInstructionServerRowStatus(int row); ///< 刷新单行确认/不可编辑显示
     void refreshProductionInstructionServerRowStatuses(); ///< 刷新全部行确认/不可编辑显示
     int moveProductionInstructionServerRowToPlc(int row); ///< 确认后按序写入PLC表并填写映射序号，返回目标行（-1失败）
@@ -306,9 +306,9 @@ private:
     void archiveProductionInstructionPlcTable(bool autoTriggered); ///< 保存历史并清空PLC表
     void archiveProductionInstructionErrorsTable(bool autoTriggered); ///< 保存历史并清空报错记录表
     void archiveReadyProductionInstructionRowsToHistory(); ///< 保存已确认且已对比的工作行到历史
-    void saveProductionInstructionServerToHistory(); ///< 保存生产指示到历史记录
+    bool saveProductionInstructionServerToHistory(); ///< 保存生产指示到历史记录
     bool saveProductionInstructionPlcToHistory(); ///< 保存PLC空托盘到历史记录
-    void saveProductionInstructionErrorsToHistory(); ///< 保存报错记录到历史记录
+    bool saveProductionInstructionErrorsToHistory(); ///< 保存报错记录到历史记录
     void clearProductionInstructionErrorTable(); ///< 清空报错记录表格
     bool isProductionInstructionServerTableFull() const; ///< 生产指示表是否已无空位
     bool isProductionInstructionPlcTableFull() const; ///< PLC表是否已无空行
@@ -327,7 +327,7 @@ private:
     void loadProductionInstructionServerFromDb(); ///< 从数据库加载生产指示（服务端）
     bool saveProductionInstructionPlcToDb(bool manageTransaction = true); ///< 保存空托盘车型（PLC）到数据库
     void loadProductionInstructionPlcFromDb(); ///< 从数据库加载空托盘车型（PLC）
-    void saveProductionInstructionErrorsToDb(); ///< 保存报错记录到数据库
+    bool saveProductionInstructionErrorsToDb(bool manageTransaction = true); ///< 保存报错记录到数据库
     void loadProductionInstructionErrorsFromDb(); ///< 从数据库加载报错记录
     void loadProductionInstructionFromDb(); ///< 加载生产指示对比三块表格
     void loadProductionInstructionRealtimeFromDb(); ///< 从数据库加载实时记录
@@ -367,6 +367,8 @@ private:
 
     void initDatabase();
     bool ensureDatabaseConnected(); ///< 检查/修复主线程默认数据库连接（断线自动重连）
+    bool beginDatabaseTransaction(QSqlDatabase &db, const QString &operation); ///< 开启事务；自动清理遗留事务并重连
+    bool commitDatabaseTransaction(QSqlDatabase &db, const QString &operation); ///< 提交事务；不支持事务时按自动提交处理
     void createDatabaseTables();    ///< 创建/补齐数据库表结构（启动与断线自动重连后共用）
     void loadDatabaseConfig(); ///< 从配置文件加载数据库配置
     void saveDatabaseConfig(); ///< 保存数据库配置到配置文件
@@ -376,14 +378,14 @@ private:
     void loadDataRecordsFromDb();
     void insertDataRecord(int slotNo, const QString &status, const QString &modelName, const QString &modelCode, int count, const QString &currentTime,
                           const QString &recordSource = QString(), int plcStripeBatch = -1); ///< recordSource 空=plc；ed=ED；plcStripeBatch>=0 写入库供重启后当前班次条纹着色
-    void deleteDataRecord(int slotNo, const QString &status, const QString &modelName, const QString &modelCode, int count, const QString &currentTime);
+    bool deleteDataRecord(int slotNo, const QString &status, const QString &modelName, const QString &modelCode, int count, const QString &currentTime);
     void insertModelBinding(const QString &modelCode, const QString &modelName, int count,
                             const QString &assemblyNumber = QString(), int currentPalletCount = 0);
     void updateModelBinding(const QString &oldModelCode, const QString &oldModelName, int oldCount, int row);
     void updateModelBindingCurrentPalletCount(const QString &modelName, int currentPalletCount,
                                               bool updateProductionInstruction = true); ///< 按车型名称更新当前托数
-    void deleteModelBinding(const QString &modelName);
-    void clearModelBindings();
+    bool deleteModelBinding(const QString &modelName);
+    bool clearModelBindings();
     void clearDataRecords();
     void insertCurrentShiftRecord(int slotNo, const QString &status, const QString &modelCode, const QString &modelName, int count, const QString &currentTime); ///< 插入当前班次表格记录到数据库
     void deleteCurrentShiftRecord(int slotNo, const QString &status, const QString &modelCode, const QString &modelName, int count, const QString &currentTime); ///< 从数据库删除当前班次表格记录
