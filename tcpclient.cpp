@@ -893,7 +893,8 @@ void tcpClient::setupUI()
     pushButtonProductionInstructionComparePage->setText(QStringLiteral("生产指示对比"));
     pushButtonProductionInstructionComparePage->setCheckable(true);
     pushButtonProductionInstructionComparePage->setObjectName(QStringLiteral("pushButtonProductionInstructionComparePage"));
-    ui->horizontalLayout_4->insertWidget(5, pushButtonProductionInstructionComparePage);
+    // 放在车型绑定按钮前面。
+    ui->horizontalLayout_4->insertWidget(4, pushButtonProductionInstructionComparePage);
     
     // 创建便次统计信息页面（仅保留统计表格，占满整个界面）
     visualizationPage = new QWidget();
