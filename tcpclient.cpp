@@ -722,7 +722,8 @@ tcpClient::tcpClient(QWidget *parent)
         m_projectGroupStatsRefreshTimer->setSingleShot(true);
         m_projectGroupStatsRefreshTimer->setInterval(80);
         connect(m_projectGroupStatsRefreshTimer, &QTimer::timeout, this, [this]() {
-            if (ui && ui->stackedWidget->currentIndex() == 3 && m_projectGroupDisplayShift == QStringLiteral("current")) {
+            if (ui && ui->stackedWidget->currentWidget() == projectGroupPage
+                && m_projectGroupDisplayShift == QStringLiteral("current")) {
                 updateProjectGroupStatistics();
             } else {
                 m_projectGroupStatsDirty = true;
@@ -6963,7 +6964,7 @@ void tcpClient::onVisualizationPageClicked()
  */
 void tcpClient::onProjectGroupPageClicked()
 {
-    ui->stackedWidget->setCurrentIndex(3);
+    ui->stackedWidget->setCurrentWidget(projectGroupPage);
     ui->pushButtonConnectionPage->setChecked(false);
     ui->pushButtonTablePage->setChecked(false);
     pushButtonVisualizationPage->setChecked(false);
@@ -8262,7 +8263,7 @@ void tcpClient::processHexData(const QByteArray &data, bool ackAlreadySent)
     }
 
     // 如果工程组页面可见且显示当前班次，更新工程组统计表格
-    if (ui->stackedWidget->currentIndex() == 3 && m_projectGroupDisplayShift == "current") {
+    if (ui->stackedWidget->currentWidget() == projectGroupPage && m_projectGroupDisplayShift == "current") {
         updateProjectGroupStatistics();
     }
 
@@ -8447,7 +8448,7 @@ void tcpClient::addDataToTable(int status1, unsigned int value1, unsigned int va
         appendToLog(QString("数据已添加到表格 - 时间: %1").arg(currentTime), false);
         
         // 如果工程组页面可见且显示当前班次，更新工程组统计表格
-        if (ui->stackedWidget->currentIndex() == 3 && m_projectGroupDisplayShift == "current") {
+        if (ui->stackedWidget->currentWidget() == projectGroupPage && m_projectGroupDisplayShift == "current") {
             updateProjectGroupStatistics();
         }
     }
@@ -13765,7 +13766,7 @@ bool tcpClient::processSingleJsonObject(const QString &jsonString, bool saveToTa
         appendToLog(QString("滑槽指令数据已添加到表格 - %1, 车型: %2").arg(status).arg(modelName), false);
         
         // 如果工程组页面可见且显示当前班次，更新工程组统计表格
-        if (ui->stackedWidget->currentIndex() == 3 && m_projectGroupDisplayShift == "current") {
+        if (ui->stackedWidget->currentWidget() == projectGroupPage && m_projectGroupDisplayShift == "current") {
             updateProjectGroupStatistics();
         }
     }
@@ -16625,7 +16626,7 @@ void tcpClient::checkShiftChange()
             projectGroupShiftButton->setText(currentShift);
         }
         // 如果当前正在显示工程组记录页面，更新统计表格
-        if (ui->stackedWidget->currentIndex() == 3) {
+        if (ui->stackedWidget->currentWidget() == projectGroupPage) {
             updateProjectGroupStatistics();
         }
         
@@ -16735,7 +16736,7 @@ void tcpClient::checkShiftChange()
             projectGroupShiftButton->setText(currentShift);
         }
         // 如果当前正在显示工程组记录页面，更新统计表格
-        if (ui->stackedWidget->currentIndex() == 3) {
+        if (ui->stackedWidget->currentWidget() == projectGroupPage) {
             updateProjectGroupStatistics();
         }
         
@@ -17664,7 +17665,7 @@ void tcpClient::updateProjectGroupStatistics()
     }
 
     // P3：不在「各车型搬运」页时只标记脏数据，进入页面再刷新，避免后台全表统计卡主线程
-    if (!ui || ui->stackedWidget->currentIndex() != 4) {
+    if (!ui || ui->stackedWidget->currentWidget() != projectGroupPage) {
         m_projectGroupStatsDirty = true;
         return;
     }
