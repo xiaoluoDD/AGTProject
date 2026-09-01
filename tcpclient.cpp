@@ -17094,18 +17094,29 @@ QJsonObject tcpClient::buildVisualizationData()
     statistics["total_count"] = m_totalCount;      // 总数便次
     root["statistics"] = statistics;
     
-    // 路线部品界面已移除：车型槽位暂上报空数组，后续再补
-    QJsonArray realTraySlots;
-    for (int i = 0; i < 21; ++i) {
-        realTraySlots.append(QString());
-    }
-    root["real_tray_slots"] = realTraySlots;
+    // 两个7行×3车型的路上区表，按“从上到下、每行车型1到车型3”展开为21个槽位。
+    const auto buildTraySlots = [](const QTableWidget *table, int firstVehicleColumn) {
+        QJsonArray traySlots;
+        for (int row = 0; row < ProductionInstructionColumn::kInTransitRowCount; ++row) {
+            for (int offset = 0; offset < 3; ++offset) {
+                QString modelName;
+                if (table && row < table->rowCount()) {
+                    if (QTableWidgetItem *item = table->item(row, firstVehicleColumn + offset)) {
+                        modelName = item->text().trimmed();
+                    }
+                }
+                traySlots.append(modelName);
+            }
+        }
+        return traySlots;
+    };
 
-    QJsonArray emptyTraySlots;
-    for (int i = 0; i < 21; ++i) {
-        emptyTraySlots.append(QString());
-    }
-    root["empty_tray_slots"] = emptyTraySlots;
+    root["real_tray_slots"] =
+        buildTraySlots(m_productionInstructionServerInTransitTable,
+                       ProductionInstructionColumn::kInTransitVehicleFirst);
+    root["empty_tray_slots"] =
+        buildTraySlots(m_productionInstructionPlcInTransitTable,
+                       ProductionInstructionColumn::kPlcInTransitVehicleFirst);
     
     return root;
 }
