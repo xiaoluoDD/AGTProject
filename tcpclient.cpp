@@ -493,7 +493,6 @@ tcpClient::tcpClient(QWidget *parent)
     , m_shiftConfigLoaded(false)      // 班次设置未加载
     , m_visualizationDataTimer(new QTimer(this))
     , m_projectGroupDataTimer(new QTimer(this))
-    , m_exceptionDataTimer(new QTimer(this))
     , m_shiftDisplayAutoResetTimer(new QTimer(this))
     , m_plcAutoReconnectTimer(new QTimer(this))
     , m_serverAutoReconnectTimer(new QTimer(this))
@@ -748,11 +747,6 @@ tcpClient::tcpClient(QWidget *parent)
         m_projectGroupDataTimer->setSingleShot(true);
         m_projectGroupDataTimer->setInterval(1000); // 1秒
         
-        // 初始化异常数据发送定时器（单次触发，发送工程组后1秒发送异常记录）
-        connect(m_exceptionDataTimer, &QTimer::timeout, this, &tcpClient::sendExceptionDataToServer);
-        m_exceptionDataTimer->setSingleShot(true);
-        m_exceptionDataTimer->setInterval(1000); // 1秒
-
         // P2：界面日志批量刷新（普通日志合并，错误立即刷）
         m_logFlushTimer = new QTimer(this);
         m_logFlushTimer->setSingleShot(true);
@@ -10556,9 +10550,6 @@ void tcpClient::onOvertimeTimeButtonClicked()
             saveAssemblyIndicatorHistory(); // 保存到历史表
             appendToLog("加班时间已自动保存到数据库", false);
             
-            // 发送加班时间信息到服务端
-            sendOvertimeInfoToServer();
-            
             // 刷新统计表（加班改为不加班时需清空加班行计划便次/实际便次）
             updateStatisticsTableDisplay();
         }
@@ -13505,7 +13496,6 @@ void tcpClient::onServerSocketDisconnected()
     // 停止数据发送定时器
     m_visualizationDataTimer->stop();
     m_projectGroupDataTimer->stop();
-    m_exceptionDataTimer->stop();
     
     // 清空数据缓冲区
     m_serverDataBuffer.clear();
@@ -17212,15 +17202,20 @@ QJsonObject tcpClient::buildProjectGroupData()
     }
 
     const QDateTime now = QDateTime::currentDateTime();
-    QDateTime shiftStartTime;
-    QDateTime shiftEndTime;
-    if (currentShift == "白班") {
-        shiftStartTime = QDateTime(now.date(), QTime(7, 15, 0));
-        shiftEndTime = QDateTime(now.date(), QTime(17, 30, 0));
-    } else {
-        shiftStartTime = QDateTime(now.date().addDays(-1), QTime(17, 30, 0));
-        shiftEndTime = QDateTime(now.date(), QTime(7, 15, 0));
+    const QTime configuredStart = currentShift == QStringLiteral("白班")
+        ? m_dayShiftStart : m_nightShiftStart;
+    const QTime configuredEnd = currentShift == QStringLiteral("白班")
+        ? m_dayShiftEnd : m_nightShiftEnd;
+    const bool crossesMidnight = configuredStart > configuredEnd;
+    QDate shiftStartDate = now.date();
+    if (crossesMidnight && now.time() < configuredEnd) {
+        shiftStartDate = shiftStartDate.addDays(-1);
     }
+    const QDateTime shiftStartTime(shiftStartDate, configuredStart);
+    const QDateTime shiftEndTime(crossesMidnight
+                                     ? shiftStartDate.addDays(1)
+                                     : shiftStartDate,
+                                 configuredEnd);
 
     query.prepare("SELECT model_name, status, time FROM data_records "
                   "WHERE status IN ('实托盘搬出', '空托盘搬入') "
@@ -17326,170 +17321,6 @@ void tcpClient::sendProjectGroupDataToServer()
     } else {
         appendToLog("发送工程组数据到服务端失败", true);
         qWarning() << "发送工程组数据失败";
-    }
-    
-    // 不再向服务端发送异常记录数据，避免大包频繁上送占用带宽
-}
-
-/**
- * @brief 构建异常记录数据JSON对象（当前班次）
- * @return JSON对象
- */
-QJsonObject tcpClient::buildExceptionData()
-{
-    QJsonObject root;
-    root["action"] = "show";
-    root["type"] = "Exception Records";
-    
-    // 检查数据库是否已打开
-    QSqlDatabase db = QSqlDatabase::database();
-    if (!db.isOpen()) {
-        qDebug() << "数据库未打开，返回空的异常记录数据";
-        root["exceptions"] = QJsonArray();
-        root["shift"] = getCurrentShift();
-        return root;
-    }
-    
-    // 获取当前班次
-    QString currentShift = getCurrentShift();
-    QDateTime now = QDateTime::currentDateTime();
-    
-    // 计算当前班次的时间范围
-    QDateTime shiftStartTime, shiftEndTime;
-    if (currentShift == "白班") {
-        // 白班：今天7:15 - 今天17:30
-        shiftStartTime = QDateTime(now.date(), QTime(7, 15, 0));
-        shiftEndTime = QDateTime(now.date(), QTime(17, 30, 0));
-    } else {
-        // 夜班：昨天17:30 - 今天7:15
-        shiftStartTime = QDateTime(now.date().addDays(-1), QTime(17, 30, 0));
-        shiftEndTime = QDateTime(now.date(), QTime(7, 15, 0));
-    }
-    
-    // 查询当前班次的异常记录
-    QSqlQuery query;
-    query.prepare("SELECT slot_no, model_name, status, exception_info, date FROM exception_records ORDER BY id DESC");
-    
-    if (!query.exec()) {
-        qWarning() << "查询异常记录失败:" << query.lastError().text();
-        root["exceptions"] = QJsonArray();
-        root["shift"] = currentShift;
-        return root;
-    }
-    
-    // 构建异常记录数组
-    QJsonArray exceptionsArray;
-    
-    while (query.next()) {
-        int slotNo = query.value(0).toInt();
-        QString modelName = query.value(1).toString();
-        QString status = query.value(2).toString();
-        QString exceptionInfo = query.value(3).toString();
-        QString dateStr = query.value(4).toString();
-        
-        // 解析时间字符串（格式：yyyy-MM-dd HH:mm:ss）
-        QDateTime recordTime = QDateTime::fromString(dateStr, "yyyy-MM-dd HH:mm:ss");
-        if (!recordTime.isValid()) {
-            qWarning() << "无法解析异常记录时间字符串:" << dateStr;
-            continue;
-        }
-        
-        // 判断记录是否属于当前班次
-        bool isInShift = false;
-        if (currentShift == "白班") {
-            // 白班：7:15 - 17:30（同一天）
-            isInShift = (recordTime >= shiftStartTime && recordTime < shiftEndTime);
-        } else {
-            // 夜班：17:30 - 次日7:15（跨天）
-            isInShift = (recordTime >= shiftStartTime && recordTime < shiftEndTime);
-        }
-        
-        // 只包含当前班次的异常记录
-        if (isInShift) {
-            QJsonObject exceptionData;
-            exceptionData["slot_no"] = slotNo;
-            exceptionData["model_name"] = modelName;
-            exceptionData["status"] = status;
-            exceptionData["exception_info"] = exceptionInfo;
-            exceptionData["date"] = dateStr;
-            exceptionsArray.append(exceptionData);
-        }
-    }
-    
-    root["exceptions"] = exceptionsArray;
-    root["shift"] = currentShift; // 添加当前班次信息
-    
-    return root;
-}
-
-/**
- * @brief 发送异常记录数据到服务端
- */
-void tcpClient::sendExceptionDataToServer()
-{
-    return; // 异常记录界面已移除，不再上报
-
-    // 检查服务端连接状态
-    if (!m_serverSocket || m_serverSocket->state() != QAbstractSocket::ConnectedState) {
-        qDebug() << "服务端未连接，跳过发送异常记录数据";
-        return; // 未连接，不发送
-    }
-    
-    // 构建JSON数据
-    QJsonObject jsonData = buildExceptionData();
-    QJsonDocument doc(jsonData);
-    QByteArray jsonBytes = doc.toJson();
-    
-    // 发送数据
-    qint64 bytesWritten = m_serverSocket->write(jsonBytes);
-    if (bytesWritten > 0) {
-        qDebug() << "已发送异常记录数据到服务端，大小:" << bytesWritten << "字节";
-        // 成功时不写入日志，减少日志量
-    } else {
-        appendToLog("发送异常记录数据到服务端失败", true);
-        qWarning() << "发送异常记录数据失败";
-    }
-}
-
-/**
- * @brief 发送加班时间信息到服务端
- */
-void tcpClient::sendOvertimeInfoToServer()
-{
-    // 检查服务端连接状态
-    if (!m_serverSocket || m_serverSocket->state() != QAbstractSocket::ConnectedState) {
-        qDebug() << "服务端未连接，跳过发送加班时间信息";
-        return; // 未连接，不发送
-    }
-    
-    // 获取当前日期、班次和时间戳
-    QDateTime now = QDateTime::currentDateTime();
-    QDate currentDate = now.date();
-    QString shiftType = getCurrentShift();
-    QString timestamp = now.toString("yyyy-MM-dd HH:mm:ss");
-    
-    // 构建JSON数据
-    QJsonObject jsonData;
-    jsonData["instructionType"] = "加班时间设置";
-    jsonData["date"] = currentDate.toString("yyyy-MM-dd");
-    jsonData["shiftType"] = shiftType;
-    jsonData["overtimeHours"] = m_overtimeHours;
-    jsonData["overtimeMinutes"] = static_cast<int>(m_overtimeHours * 60);
-    jsonData["timestamp"] = timestamp;
-    
-    QJsonDocument doc(jsonData);
-    QByteArray jsonBytes = doc.toJson();
-    
-    // 发送数据
-    qint64 bytesWritten = m_serverSocket->write(jsonBytes);
-    if (bytesWritten > 0) {
-        qDebug() << "已发送加班时间信息到服务端，大小:" << bytesWritten << "字节";
-        appendToLog(QString("已发送加班时间信息到服务端：%1小时（%2分钟）")
-                    .arg(m_overtimeHours)
-                    .arg(static_cast<int>(m_overtimeHours * 60)), false);
-    } else {
-        appendToLog("发送加班时间信息到服务端失败", true);
-        qWarning() << "发送加班时间信息失败";
     }
 }
 

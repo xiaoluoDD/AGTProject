@@ -422,9 +422,6 @@ private:
     QJsonObject buildVisualizationData(); ///< 构建可视化数据JSON对象
     void sendProjectGroupDataToServer(); ///< 发送工程组数据到服务端
     QJsonObject buildProjectGroupData(); ///< 构建工程组数据JSON对象
-    void sendOvertimeInfoToServer(); ///< 发送加班时间信息到服务端
-    void sendExceptionDataToServer(); ///< 发送异常记录数据到服务端
-    QJsonObject buildExceptionData(); ///< 构建异常记录数据JSON对象（当前班次）
     void handleRealTrayIn(const QString &modelName, int slotNumber = -1); ///< 处理实托盘搬入，slotNumber为-1时使用原逻辑，否则根据slotNumber确定位置
     void handleEmptyTrayIn(const QString &modelName, int slotNo = -1); ///< 处理空托盘搬入，slotNo为-1时使用原逻辑，否则根据slotNo确定位置
     void handleEmptyTrayOut(const QString &modelName, int slotNumber = -1); ///< 处理空托盘搬出，slotNumber为-1时使用原逻辑，否则根据slotNumber确定位置
@@ -468,7 +465,6 @@ private:
     QTimer *m_shiftCheckTimer;   ///< 班次检查定时器（每分钟检查一次）
     QTimer *m_visualizationDataTimer; ///< 可视化数据发送定时器（周期性发送便次统计，并链式触发工程组上报）
     QTimer *m_projectGroupDataTimer; ///< 工程组数据发送定时器（单次触发）
-    QTimer *m_exceptionDataTimer; ///< 异常数据发送定时器（单次触发）
     QTimer *m_logFlushTimer = nullptr; ///< 界面日志批量刷新定时器
     struct PendingLogLine {
         QString text;
