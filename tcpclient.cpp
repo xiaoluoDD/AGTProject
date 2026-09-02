@@ -13506,7 +13506,6 @@ void tcpClient::onServerSocketDisconnected()
     m_visualizationDataTimer->stop();
     m_projectGroupDataTimer->stop();
     m_exceptionDataTimer->stop();
-    m_lastProjectGroupPayload.clear();
     
     // 清空数据缓冲区
     m_serverDataBuffer.clear();
@@ -17168,7 +17167,7 @@ void tcpClient::sendVisualizationDataToServer()
     }
 
     // 与便次统计报文错开1秒，避免两个JSON在同一时刻连续写入TCP流。
-    // 工程组报文内部会比较上次内容，无变化时不会重复上送。
+    // 每个周期均触发工程组报文全量上报，不依赖本地内容变化判断。
     if (!m_projectGroupDataTimer->isActive()) {
         m_projectGroupDataTimer->start();
     }
@@ -17319,16 +17318,9 @@ void tcpClient::sendProjectGroupDataToServer()
     QJsonDocument doc(jsonData);
     const QByteArray jsonBytes = doc.toJson(QJsonDocument::Compact);
 
-    // P2：内容无变化则跳过发送，避免周期性空转占主线程/带宽
-    if (jsonBytes == m_lastProjectGroupPayload) {
-        qDebug() << "工程组数据无变化，跳过发送";
-        return;
-    }
-    
     // 发送数据
     qint64 bytesWritten = m_serverSocket->write(jsonBytes);
     if (bytesWritten > 0) {
-        m_lastProjectGroupPayload = jsonBytes;
         qDebug() << "已发送工程组数据到服务端，大小:" << bytesWritten << "字节";
         // 成功时不写入日志，减少日志量
     } else {
@@ -18092,7 +18084,6 @@ void tcpClient::clearProjectGroupSideCounts(const QString &status, const QString
         return;
     }
 
-    m_lastProjectGroupPayload.clear(); // 让下次上报重新推送
     m_projectGroupStatsDirty = false;
     updateProjectGroupStatistics();
 

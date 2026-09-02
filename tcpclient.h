@@ -470,7 +470,6 @@ private:
     QTimer *m_projectGroupDataTimer; ///< 工程组数据发送定时器（单次触发）
     QTimer *m_exceptionDataTimer; ///< 异常数据发送定时器（单次触发）
     QTimer *m_logFlushTimer = nullptr; ///< 界面日志批量刷新定时器
-    QByteArray m_lastProjectGroupPayload; ///< 上次上报的工程组 JSON（无变化则跳过发送）
     struct PendingLogLine {
         QString text;
         bool isError = false;
