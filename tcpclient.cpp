@@ -13478,7 +13478,7 @@ void tcpClient::onServerSocketConnected()
     
     // 启动可视化数据发送定时器
     m_visualizationDataTimer->start();
-        appendToLog("数据发送定时器已启动（每3秒触发一次，上报便次统计与工程组数据）", false);
+    appendToLog("数据发送定时器已启动（每5秒触发一次，上报便次统计与工程组数据）", false);
 
     // 立即发送一次便次统计数据
     sendVisualizationDataToServer();
@@ -17166,7 +17166,12 @@ void tcpClient::sendVisualizationDataToServer()
         appendToLog("发送便次统计数据到服务端失败", true);
         qWarning() << "发送便次统计数据失败";
     }
-    
+
+    // 与便次统计报文错开1秒，避免两个JSON在同一时刻连续写入TCP流。
+    // 工程组报文内部会比较上次内容，无变化时不会重复上送。
+    if (!m_projectGroupDataTimer->isActive()) {
+        m_projectGroupDataTimer->start();
+    }
 }
 
 /**
@@ -17177,7 +17182,9 @@ QJsonObject tcpClient::buildProjectGroupData()
 {
     QJsonObject root;
     root["action"] = "show";
-    root["type"] = "Vehicle Transport Statistics";
+    root["type"] = "Project Group Statistics";
+    const QString currentShift = getCurrentShift();
+    root["shift"] = currentShift;
 
     QSqlDatabase db = QSqlDatabase::database();
     if (!db.isOpen()) {
@@ -17205,7 +17212,6 @@ QJsonObject tcpClient::buildProjectGroupData()
         emptyInCount[modelName] = 0;
     }
 
-    const QString currentShift = getCurrentShift();
     const QDateTime now = QDateTime::currentDateTime();
     QDateTime shiftStartTime;
     QDateTime shiftEndTime;
@@ -17257,6 +17263,29 @@ QJsonObject tcpClient::buildProjectGroupData()
         }
     }
 
+    // 人工修正值与“各车型搬运数据”界面保持一致，避免界面显示与上报值不一致。
+    const QString shiftKey = shiftStartTime.date().toString(QStringLiteral("yyyy-MM-dd"))
+        + QStringLiteral("_") + currentShift;
+    query.prepare("SELECT model_name, status, count_value "
+                  "FROM project_group_manual_counts WHERE shift_key = ?");
+    query.addBindValue(shiftKey);
+    if (query.exec()) {
+        while (query.next()) {
+            const QString modelName = query.value(0).toString().trimmed();
+            const QString status = query.value(1).toString();
+            if (!realOutCount.contains(modelName)) {
+                continue;
+            }
+            if (status == QStringLiteral("实托盘搬出")) {
+                realOutCount[modelName] = query.value(2).toInt();
+            } else if (status == QStringLiteral("空托盘搬入")) {
+                emptyInCount[modelName] = query.value(2).toInt();
+            }
+        }
+    } else {
+        qWarning() << "查询各车型搬运人工修正数据失败:" << query.lastError().text();
+    }
+
     QJsonArray statisticsArray;
     QList<QString> modelNames = realOutCount.keys();
     std::sort(modelNames.begin(), modelNames.end());
@@ -17265,11 +17294,12 @@ QJsonObject tcpClient::buildProjectGroupData()
         modelData["model_name"] = modelName;
         modelData["real_tray_out"] = realOutCount.value(modelName);
         modelData["empty_tray_in"] = emptyInCount.value(modelName);
+        modelData["real_tray_in"] = 0;
+        modelData["empty_tray_out"] = 0;
         statisticsArray.append(modelData);
     }
 
     root["statistics"] = statisticsArray;
-    root["shift"] = currentShift;
     return root;
 }
 
