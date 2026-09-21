@@ -17559,7 +17559,8 @@ void tcpClient::restoreCurrentShiftDisplay()
 /**
  * @brief 更新各车型搬运绿色卡片（车型列表不变时只改文字，避免反复删建控件）
  */
-void tcpClient::rebuildProjectGroupCards(QGridLayout *layout, const QList<QPair<QString, int>> &items, const QString &unit)
+void tcpClient::rebuildProjectGroupCards(QGridLayout *layout, const QList<QPair<QString, int>> &items,
+                                         const QString &unit, const QString &status)
 {
     if (!layout) {
         return;
@@ -17591,7 +17592,7 @@ void tcpClient::rebuildProjectGroupCards(QGridLayout *layout, const QList<QPair<
                                         .arg(items.at(i).first)
                                         .arg(items.at(i).second)
                                         .arg(unit));
-            existing.at(i)->setProperty("projectGroupStatus", unit == QStringLiteral("台") ? QStringLiteral("实托盘搬出") : QStringLiteral("空托盘搬入"));
+            existing.at(i)->setProperty("projectGroupStatus", status);
         }
         return;
     }
@@ -17610,7 +17611,7 @@ void tcpClient::rebuildProjectGroupCards(QGridLayout *layout, const QList<QPair<
         card->setAlignment(Qt::AlignCenter);
         card->setWordWrap(true);
         card->setProperty("modelName", pair.first);
-        card->setProperty("projectGroupStatus", unit == QStringLiteral("台") ? QStringLiteral("实托盘搬出") : QStringLiteral("空托盘搬入"));
+        card->setProperty("projectGroupStatus", status);
         card->installEventFilter(this);
         card->setText(QStringLiteral("%1\n%2%3").arg(pair.first).arg(pair.second).arg(unit));
         card->setMinimumHeight(88);
@@ -17760,8 +17761,10 @@ void tcpClient::updateProjectGroupStatistics()
         emptyInItems.append(qMakePair(modelName, emptyInCount.value(modelName)));
     }
 
-    rebuildProjectGroupCards(projectGroupRealOutCardsLayout, realOutItems, QStringLiteral("台"));
-    rebuildProjectGroupCards(projectGroupEmptyInCardsLayout, emptyInItems, QStringLiteral("个"));
+    rebuildProjectGroupCards(projectGroupRealOutCardsLayout, realOutItems,
+                             QStringLiteral("托"), QStringLiteral("实托盘搬出"));
+    rebuildProjectGroupCards(projectGroupEmptyInCardsLayout, emptyInItems,
+                             QStringLiteral("托"), QStringLiteral("空托盘搬入"));
 
     qDebug() << QString("各车型搬运数据已更新，共%1个车型").arg(modelNames.size());
 }
