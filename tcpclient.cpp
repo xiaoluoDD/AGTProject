@@ -53,6 +53,7 @@
 #include <QDialogButtonBox>
 #include <QCheckBox>
 #include <QDateEdit>
+#include <QDateTimeEdit>
 #include <QColor>
 #include <QBrush>
 #include <QVector>
@@ -7108,7 +7109,7 @@ void tcpClient::onModelSummaryPageClicked()
 {
     QDialog dialog(this);
     dialog.setWindowTitle(QStringLiteral("车型汇总"));
-    dialog.setMinimumSize(760, 560);
+    dialog.setMinimumSize(980, 560);
 
     QVBoxLayout *mainLayout = new QVBoxLayout(&dialog);
     QHBoxLayout *filterLayout = new QHBoxLayout();
@@ -7117,15 +7118,48 @@ void tcpClient::onModelSummaryPageClicked()
     statusCombo->addItem(QStringLiteral("实托盘搬出"), QStringLiteral("实托盘搬出"));
     statusCombo->addItem(QStringLiteral("空托盘搬入"), QStringLiteral("空托盘搬入"));
     filterLayout->addWidget(statusCombo);
-    filterLayout->addWidget(new QLabel(QStringLiteral("开始日期："), &dialog));
-    QDateEdit *startDateEdit = new QDateEdit(QDate::currentDate(), &dialog);
+    filterLayout->addWidget(new QLabel(QStringLiteral("开始时间："), &dialog));
+    QDateTimeEdit *startDateEdit = new QDateTimeEdit(QDateTime(QDate::currentDate(), QTime(0, 0, 0)), &dialog);
+    startDateEdit->setDisplayFormat(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
     startDateEdit->setCalendarPopup(true);
     filterLayout->addWidget(startDateEdit);
-    filterLayout->addWidget(new QLabel(QStringLiteral("结束日期："), &dialog));
-    QDateEdit *endDateEdit = new QDateEdit(QDate::currentDate(), &dialog);
+    filterLayout->addWidget(new QLabel(QStringLiteral("结束时间："), &dialog));
+    QDateTimeEdit *endDateEdit = new QDateTimeEdit(QDateTime(QDate::currentDate().addDays(1), QTime(0, 0, 0)), &dialog);
+    endDateEdit->setDisplayFormat(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
     endDateEdit->setCalendarPopup(true);
+    endDateEdit->setToolTip(QStringLiteral("不包含该时刻"));
     filterLayout->addWidget(endDateEdit);
     mainLayout->addLayout(filterLayout);
+
+    if (!m_shiftConfigLoaded) {
+        loadShiftConfig();
+    }
+    const auto shiftWindow = [this](const QString &shift, const QDateTime &anchor) {
+        const QDate date = anchor.date();
+        const QTime time = anchor.time();
+        auto dayWindow = [this](const QDate &day) {
+            QDateTime start(day, m_dayShiftStart);
+            QDateTime end(day, m_dayShiftEnd);
+            if (end <= start) {
+                end = end.addDays(1);
+            }
+            return qMakePair(start, end);
+        };
+        auto nightWindowStarting = [this](const QDate &startDay) {
+            QDateTime start(startDay, m_nightShiftStart);
+            QDateTime end(startDay, m_nightShiftEnd);
+            if (end <= start) {
+                end = end.addDays(1);
+            }
+            return qMakePair(start, end);
+        };
+        if (shift == QStringLiteral("白班")) {
+            const QDate day = time >= m_dayShiftStart ? date : date.addDays(-1);
+            return dayWindow(day);
+        }
+        const QDate nightStartDay = time >= m_nightShiftStart ? date : date.addDays(-1);
+        return nightWindowStarting(nightStartDay);
+    };
 
     QHBoxLayout *quickLayout = new QHBoxLayout();
     quickLayout->addWidget(new QLabel(QStringLiteral("快捷范围："), &dialog));
@@ -7134,7 +7168,11 @@ void tcpClient::onModelSummaryPageClicked()
     QPushButton *weekButton = new QPushButton(QStringLiteral("近7天"), &dialog);
     QPushButton *monthButton = new QPushButton(QStringLiteral("近30天"), &dialog);
     QPushButton *thisMonthButton = new QPushButton(QStringLiteral("本月"), &dialog);
-    for (QPushButton *button : {todayButton, yesterdayButton, weekButton, monthButton, thisMonthButton}) {
+    QPushButton *currentShiftButton = new QPushButton(QStringLiteral("当前班次"), &dialog);
+    QPushButton *dayShiftButton = new QPushButton(QStringLiteral("白班"), &dialog);
+    QPushButton *nightShiftButton = new QPushButton(QStringLiteral("夜班"), &dialog);
+    for (QPushButton *button : {todayButton, yesterdayButton, weekButton, monthButton, thisMonthButton,
+                                currentShiftButton, dayShiftButton, nightShiftButton}) {
         quickLayout->addWidget(button);
     }
     quickLayout->addStretch();
@@ -7157,34 +7195,53 @@ void tcpClient::onModelSummaryPageClicked()
     totalLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     mainLayout->addWidget(totalLabel);
 
-    const auto setRange = [=](const QDate &start, const QDate &end) {
-        startDateEdit->setDate(start);
-        endDateEdit->setDate(end);
+    const auto setRange = [=](const QDateTime &start, const QDateTime &end) {
+        startDateEdit->setDateTime(start);
+        endDateEdit->setDateTime(end);
         queryButton->click();
     };
+    const auto dayStart = [](const QDate &date) {
+        return QDateTime(date, QTime(0, 0, 0));
+    };
     connect(todayButton, &QPushButton::clicked, &dialog, [=]() {
-        setRange(QDate::currentDate(), QDate::currentDate());
+        const QDate today = QDate::currentDate();
+        setRange(dayStart(today), dayStart(today.addDays(1)));
     });
     connect(yesterdayButton, &QPushButton::clicked, &dialog, [=]() {
         const QDate date = QDate::currentDate().addDays(-1);
-        setRange(date, date);
+        setRange(dayStart(date), dayStart(date.addDays(1)));
     });
     connect(weekButton, &QPushButton::clicked, &dialog, [=]() {
-        setRange(QDate::currentDate().addDays(-6), QDate::currentDate());
+        const QDate today = QDate::currentDate();
+        setRange(dayStart(today.addDays(-6)), dayStart(today.addDays(1)));
     });
     connect(monthButton, &QPushButton::clicked, &dialog, [=]() {
-        setRange(QDate::currentDate().addDays(-29), QDate::currentDate());
+        const QDate today = QDate::currentDate();
+        setRange(dayStart(today.addDays(-29)), dayStart(today.addDays(1)));
     });
     connect(thisMonthButton, &QPushButton::clicked, &dialog, [=]() {
         const QDate today = QDate::currentDate();
-        setRange(QDate(today.year(), today.month(), 1), today);
+        setRange(dayStart(QDate(today.year(), today.month(), 1)), dayStart(today.addDays(1)));
+    });
+    connect(currentShiftButton, &QPushButton::clicked, &dialog, [this, setRange, shiftWindow]() {
+        const QDateTime now = QDateTime::currentDateTime();
+        const auto window = shiftWindow(getCurrentShift(), now);
+        setRange(window.first, window.second);
+    });
+    connect(dayShiftButton, &QPushButton::clicked, &dialog, [setRange, shiftWindow]() {
+        const auto window = shiftWindow(QStringLiteral("白班"), QDateTime::currentDateTime());
+        setRange(window.first, window.second);
+    });
+    connect(nightShiftButton, &QPushButton::clicked, &dialog, [setRange, shiftWindow]() {
+        const auto window = shiftWindow(QStringLiteral("夜班"), QDateTime::currentDateTime());
+        setRange(window.first, window.second);
     });
     connect(queryButton, &QPushButton::clicked, &dialog, [=]() {
         summaryTable->setRowCount(0);
-        const QDate startDate = startDateEdit->date();
-        const QDate endDate = endDateEdit->date();
-        if (startDate > endDate) {
-            totalLabel->setText(QStringLiteral("开始日期不能晚于结束日期"));
+        const QDateTime startTime = startDateEdit->dateTime();
+        const QDateTime endTime = endDateEdit->dateTime();
+        if (startTime >= endTime) {
+            totalLabel->setText(QStringLiteral("开始时间必须早于结束时间"));
             return;
         }
         QSqlDatabase db = QSqlDatabase::database();
@@ -7198,8 +7255,8 @@ void tcpClient::onModelSummaryPageClicked()
             "WHERE status = ? AND time >= ? AND time < ? "
             "GROUP BY model_name ORDER BY COUNT(*) DESC, model_name ASC"));
         query.addBindValue(statusCombo->currentData().toString());
-        query.addBindValue(startDate.toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral(" 00:00:00"));
-        query.addBindValue(endDate.addDays(1).toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral(" 00:00:00"));
+        query.addBindValue(startTime.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
+        query.addBindValue(endTime.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
         if (!query.exec()) {
             totalLabel->setText(QStringLiteral("查询失败：%1").arg(query.lastError().text()));
             return;
@@ -7231,7 +7288,10 @@ void tcpClient::onModelSummaryPageClicked()
             summaryTable->setItem(row, 2, new QTableWidgetItem(QString::number(quantity)));
             total += quantity;
         }
-        totalLabel->setText(QStringLiteral("合计：%1 件").arg(total));
+        totalLabel->setText(QStringLiteral("合计：%1 件（%2 ~ %3，不含结束时刻）")
+                                .arg(total)
+                                .arg(startTime.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")))
+                                .arg(endTime.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))));
     });
     queryButton->click();
     dialog.exec();
