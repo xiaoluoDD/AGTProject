@@ -3396,6 +3396,38 @@ void tcpClient::compareProductionInstructionPlcWithEmptyTrayIn(const QStringList
         return;
     }
 
+    // 实时 PLC 重发要在「暂停入队 / 无黄行入队」之前丢掉。
+    // 暂停分支若写在去重前面，不匹配后的第 2 包会进待处理队列，恢复时再比下一行。
+    // 人工恢复、跳过重比等路径 bypassDuplicateCheck=true，队列里的独立记录仍逐条消费。
+    const QString compareSignature = plcModelNames.join(QStringLiteral("\x1f"));
+    const QDateTime now = QDateTime::currentDateTime();
+    if (!bypassDuplicateCheck) {
+        if (m_productionInstructionPlcExceptionReport.size() == 3
+            && plcModelNames == m_productionInstructionPlcExceptionReport) {
+            appendToLog(QStringLiteral("生产指示对比：忽略与当前异常相同的PLC重发（%1 / %2 / %3）")
+                            .arg(plcModelNames.value(0), plcModelNames.value(1), plcModelNames.value(2)),
+                        false);
+            return;
+        }
+        if (compareSignature == m_lastProductionInstructionCompareSignature
+            && m_lastProductionInstructionCompareTime.isValid()
+            && m_lastProductionInstructionCompareTime.msecsTo(now) <= 5000) {
+            appendToLog(QStringLiteral("生产指示对比：忽略5秒内重复的空托盘三车型报文（%1 / %2 / %3）")
+                            .arg(plcModelNames.value(0), plcModelNames.value(1), plcModelNames.value(2)),
+                        false);
+            return;
+        }
+        if (!m_productionInstructionPlcPendingReports.isEmpty()
+            && m_productionInstructionPlcPendingReports.last() == plcModelNames) {
+            appendToLog(QStringLiteral("生产指示对比：忽略与待处理队尾相同的PLC重发（%1 / %2 / %3）")
+                            .arg(plcModelNames.value(0), plcModelNames.value(1), plcModelNames.value(2)),
+                        false);
+            return;
+        }
+        m_lastProductionInstructionCompareSignature = compareSignature;
+        m_lastProductionInstructionCompareTime = now;
+    }
+
     if (m_productionInstructionPlcComparePaused) {
         m_productionInstructionPlcPendingReports.append(plcModelNames);
         saveProductionInstructionPlcPendingReportsToDb();
@@ -3404,25 +3436,6 @@ void tcpClient::compareProductionInstructionPlcWithEmptyTrayIn(const QStringList
                         .arg(m_productionInstructionPlcPendingReports.size()),
                     false);
         return;
-    }
-
-    // PLC可能在同一搬运动作中重复发送相同三车型报文，一次重发不能再次消耗黄色行。
-    const QString compareSignature = plcModelNames.join(QStringLiteral("\x1f"));
-    const QDateTime now = QDateTime::currentDateTime();
-    if (!bypassDuplicateCheck
-        && compareSignature == m_lastProductionInstructionCompareSignature
-        && m_lastProductionInstructionCompareTime.isValid()
-        && m_lastProductionInstructionCompareTime.msecsTo(now) <= 5000) {
-        appendToLog(QStringLiteral("生产指示对比：忽略5秒内重复的空托盘三车型报文（%1 / %2 / %3）")
-                        .arg(plcModelNames.value(0), plcModelNames.value(1), plcModelNames.value(2)),
-                    false);
-        return;
-    }
-    // 只有实时PLC报文参与5秒防重复。数据库/内存队列中的报文已经是独立接收记录，
-    // 恢复处理时即使车型组合相同也必须逐条消费，不能被实时防重复误删。
-    if (!bypassDuplicateCheck) {
-        m_lastProductionInstructionCompareSignature = compareSignature;
-        m_lastProductionInstructionCompareTime = now;
     }
 
     int targetRow = -1;
