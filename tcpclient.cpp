@@ -17274,21 +17274,9 @@ QJsonObject tcpClient::buildProjectGroupData()
         emptyInCount[modelName] = 0;
     }
 
-    const QDateTime now = QDateTime::currentDateTime();
-    const QTime configuredStart = currentShift == QStringLiteral("白班")
-        ? m_dayShiftStart : m_nightShiftStart;
-    const QTime configuredEnd = currentShift == QStringLiteral("白班")
-        ? m_dayShiftEnd : m_nightShiftEnd;
-    const bool crossesMidnight = configuredStart > configuredEnd;
-    QDate shiftStartDate = now.date();
-    if (crossesMidnight && now.time() < configuredEnd) {
-        shiftStartDate = shiftStartDate.addDays(-1);
-    }
-    const QDateTime shiftStartTime(shiftStartDate, configuredStart);
-    const QDateTime shiftEndTime(crossesMidnight
-                                     ? shiftStartDate.addDays(1)
-                                     : shiftStartDate,
-                                 configuredEnd);
+    const ProjectGroupShiftWindow window = resolveProjectGroupShiftWindow(QDateTime::currentDateTime(), false);
+    const QDateTime shiftStartTime = window.start;
+    const QDateTime shiftEndTime = window.end;
 
     query.prepare("SELECT model_name, status, time FROM data_records "
                   "WHERE status IN ('实托盘搬出', '空托盘搬入') "
@@ -17331,8 +17319,7 @@ QJsonObject tcpClient::buildProjectGroupData()
     }
 
     // 人工修正值与“各车型搬运数据”界面保持一致，避免界面显示与上报值不一致。
-    const QString shiftKey = shiftStartTime.date().toString(QStringLiteral("yyyy-MM-dd"))
-        + QStringLiteral("_") + currentShift;
+    const QString shiftKey = window.shiftKey;
     query.prepare("SELECT model_name, status, count_value "
                   "FROM project_group_manual_counts WHERE shift_key = ?");
     query.addBindValue(shiftKey);
@@ -17447,6 +17434,35 @@ QString tcpClient::getShiftFromDateTime(const QDateTime &dateTime)
     } else {
         return "夜班";
     }
+}
+
+tcpClient::ProjectGroupShiftWindow tcpClient::resolveProjectGroupShiftWindow(const QDateTime &anchor, bool previous)
+{
+    ProjectGroupShiftWindow window;
+    QDateTime moment = anchor.isValid() ? anchor : QDateTime::currentDateTime();
+    if (previous) {
+        const ProjectGroupShiftWindow current = resolveProjectGroupShiftWindow(moment, false);
+        moment = current.start.addSecs(-1);
+    }
+
+    window.shift = getShiftFromDateTime(moment);
+    const bool dayShift = window.shift == QStringLiteral("白班");
+    const QTime startTime = dayShift ? m_dayShiftStart : m_nightShiftStart;
+    const QTime endTime = dayShift ? m_dayShiftEnd : m_nightShiftEnd;
+
+    QDate startDate = moment.date();
+    if (endTime <= startTime && moment.time() < endTime) {
+        startDate = startDate.addDays(-1);
+    }
+
+    window.start = QDateTime(startDate, startTime);
+    window.end = QDateTime(startDate, endTime);
+    if (window.end <= window.start) {
+        window.end = window.end.addDays(1);
+    }
+    window.shiftKey = startDate.toString(QStringLiteral("yyyy-MM-dd"))
+                      + QLatin1Char('_') + window.shift;
+    return window;
 }
 
 /**
@@ -17735,31 +17751,11 @@ void tcpClient::updateProjectGroupStatistics()
         emptyInCount[modelName] = 0;
     }
 
-    const QString currentShift = getCurrentShift();
-    const QString displayShift = m_projectGroupDisplayShift == "previous"
-        ? ((currentShift == "白班") ? "夜班" : "白班")
-        : currentShift;
-
-    const QDateTime now = QDateTime::currentDateTime();
-    QDateTime shiftStartTime;
-    QDateTime shiftEndTime;
-    if (displayShift == "白班") {
-        shiftStartTime = QDateTime(now.date(), QTime(7, 15, 0));
-        shiftEndTime = QDateTime(now.date(), QTime(17, 30, 0));
-    } else {
-        shiftStartTime = QDateTime(now.date().addDays(-1), QTime(17, 30, 0));
-        shiftEndTime = QDateTime(now.date(), QTime(7, 15, 0));
-    }
-
-    if (m_projectGroupDisplayShift == "previous") {
-        if (displayShift == "白班") {
-            shiftStartTime = QDateTime(now.date().addDays(-1), QTime(7, 15, 0));
-            shiftEndTime = QDateTime(now.date().addDays(-1), QTime(17, 30, 0));
-        } else {
-            shiftStartTime = QDateTime(now.date().addDays(-2), QTime(17, 30, 0));
-            shiftEndTime = QDateTime(now.date().addDays(-1), QTime(7, 15, 0));
-        }
-    }
+    const bool viewingPreviousShift = m_projectGroupDisplayShift == QStringLiteral("previous");
+    const ProjectGroupShiftWindow window = resolveProjectGroupShiftWindow(
+        QDateTime::currentDateTime(), viewingPreviousShift);
+    const QDateTime shiftStartTime = window.start;
+    const QDateTime shiftEndTime = window.end;
 
     query.prepare("SELECT model_name, status, time FROM data_records "
                   "WHERE status IN ('实托盘搬出', '空托盘搬入') "
@@ -17797,7 +17793,7 @@ void tcpClient::updateProjectGroupStatistics()
         }
     }
 
-    const QString shiftKey = shiftStartTime.date().toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral("_") + displayShift;
+    const QString shiftKey = window.shiftKey;
     query.prepare("SELECT model_name,status,count_value FROM project_group_manual_counts WHERE shift_key=?");
     query.addBindValue(shiftKey);
     if (query.exec()) {
@@ -17840,11 +17836,11 @@ void tcpClient::onProjectGroupCardDoubleClicked(QLabel *card)
     const int value = QInputDialog::getInt(this, QStringLiteral("修改车型搬运数量"),
                                            QStringLiteral("请输入 %1（%2）的数量：").arg(model, status), current, 0, 999999, 1, &ok);
     if (!ok) return;
-    QDateTime now = QDateTime::currentDateTime();
-    const QString shift = getCurrentShift();
-    QDate date = now.date();
-    if (shift == QStringLiteral("夜班") && now.time() < QTime(7,15)) date = date.addDays(-1);
-    const QString shiftKey = date.toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral("_") + shift;
+    const bool viewingPreviousShift = m_projectGroupDisplayShift == QStringLiteral("previous");
+    const ProjectGroupShiftWindow window = resolveProjectGroupShiftWindow(
+        QDateTime::currentDateTime(), viewingPreviousShift);
+    const QString shiftKey = window.shiftKey;
+    const QDateTime now = QDateTime::currentDateTime();
     QSqlQuery query;
     query.prepare("INSERT INTO project_group_manual_counts(shift_key,model_name,status,count_value,update_time) VALUES(?,?,?,?,?) ON DUPLICATE KEY UPDATE count_value=VALUES(count_value),update_time=VALUES(update_time)");
     query.addBindValue(shiftKey); query.addBindValue(model); query.addBindValue(status); query.addBindValue(value); query.addBindValue(now.toString("yyyy-MM-dd HH:mm:ss"));
@@ -17903,30 +17899,12 @@ void tcpClient::clearProjectGroupSideCounts(const QString &status, const QString
         return;
     }
 
-    const QString currentShift = getCurrentShift();
-    const QString displayShift = m_projectGroupDisplayShift == QStringLiteral("previous")
-        ? ((currentShift == QStringLiteral("白班")) ? QStringLiteral("夜班") : QStringLiteral("白班"))
-        : currentShift;
-
-    const QDateTime now = QDateTime::currentDateTime();
-    QDateTime shiftStartTime;
-    QDateTime shiftEndTime;
-    if (displayShift == QStringLiteral("白班")) {
-        shiftStartTime = QDateTime(now.date(), QTime(7, 15, 0));
-        shiftEndTime = QDateTime(now.date(), QTime(17, 30, 0));
-    } else {
-        shiftStartTime = QDateTime(now.date().addDays(-1), QTime(17, 30, 0));
-        shiftEndTime = QDateTime(now.date(), QTime(7, 15, 0));
-    }
-    if (m_projectGroupDisplayShift == QStringLiteral("previous")) {
-        if (displayShift == QStringLiteral("白班")) {
-            shiftStartTime = QDateTime(now.date().addDays(-1), QTime(7, 15, 0));
-            shiftEndTime = QDateTime(now.date().addDays(-1), QTime(17, 30, 0));
-        } else {
-            shiftStartTime = QDateTime(now.date().addDays(-2), QTime(17, 30, 0));
-            shiftEndTime = QDateTime(now.date().addDays(-1), QTime(7, 15, 0));
-        }
-    }
+    const bool viewingPreviousShift = m_projectGroupDisplayShift == QStringLiteral("previous");
+    const ProjectGroupShiftWindow window = resolveProjectGroupShiftWindow(
+        QDateTime::currentDateTime(), viewingPreviousShift);
+    const QString displayShift = window.shift;
+    const QDateTime shiftStartTime = window.start;
+    const QDateTime shiftEndTime = window.end;
 
     if (!db.transaction()) {
         appendToLog(QStringLiteral("清空%1失败：无法开启数据库事务").arg(sideTitle), true);
@@ -17983,7 +17961,7 @@ void tcpClient::clearProjectGroupSideCounts(const QString &status, const QString
     }
     QSqlQuery delOverride(db);
     delOverride.prepare(QStringLiteral("DELETE FROM project_group_manual_counts WHERE shift_key=? AND status=?"));
-    delOverride.addBindValue(shiftStartTime.date().toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral("_") + displayShift);
+    delOverride.addBindValue(window.shiftKey);
     delOverride.addBindValue(status);
     if (!delOverride.exec() || !db.commit()) {
         db.rollback();

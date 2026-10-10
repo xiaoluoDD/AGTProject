@@ -391,6 +391,13 @@ private:
     void clearAssemblyIndicatorCurrentShift(const QDate& date, const QString& shiftType); ///< 清空总成指示表当前班次的数据（数据库）
     void saveAssemblyIndicatorHistory(); ///< 保存历史数据到历史表（每次PLC数据更新时调用）
     QString getCurrentShift(); ///< 获取当前班次（"白班"或"夜班"）
+    struct ProjectGroupShiftWindow {
+        QString shift;
+        QDateTime start;
+        QDateTime end;
+        QString shiftKey;
+    };
+    ProjectGroupShiftWindow resolveProjectGroupShiftWindow(const QDateTime &anchor, bool previous); ///< 各车型搬运数据的班次区间，结束时刻不包含
     void onShiftDisplayButtonClicked(); ///< 班次显示按钮点击处理
     void loadPreviousShiftStatistics(); ///< 加载前一个班次的统计信息
     void restoreCurrentShiftDisplay(); ///< 恢复显示当前班次数据
