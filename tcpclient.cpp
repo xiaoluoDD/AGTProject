@@ -51,6 +51,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QPlainTextEdit>
 #include <QCheckBox>
 #include <QDateEdit>
 #include <QDateTimeEdit>
@@ -716,8 +717,12 @@ tcpClient::tcpClient(QWidget *parent)
         m_serverHeartbeatPongTimer->setSingleShot(true);
         m_serverHeartbeatPongTimer->setInterval(15000); // 15秒内未收到pong则重发
         
-        // 初始化班次检查定时器（每分钟检查一次）
-        connect(m_shiftCheckTimer, &QTimer::timeout, this, &tcpClient::checkShiftChange);
+        // 初始化班次检查定时器（每分钟检查一次）；顺带跨天清零服务端断联次数
+        connect(m_shiftCheckTimer, &QTimer::timeout, this, [this]() {
+            checkShiftChange();
+            ensureServerDisconnectCountForToday();
+            refreshPlcTestDialogDisconnectLabel();
+        });
         m_shiftCheckTimer->setInterval(60000); // 60秒 = 1分钟
         m_shiftCheckTimer->start();
         
@@ -890,6 +895,20 @@ void tcpClient::setupUI()
     pushButtonProductionInstructionComparePage->setObjectName(QStringLiteral("pushButtonProductionInstructionComparePage"));
     // 放在车型绑定按钮前面。
     ui->horizontalLayout_4->insertWidget(4, pushButtonProductionInstructionComparePage);
+
+    // 测试按钮放在车型绑定旁边，打开 PLC 收发日志弹窗。
+    pushButtonPlcTest = new QPushButton(QStringLiteral("测试"), this);
+    pushButtonPlcTest->setObjectName(QStringLiteral("pushButtonPlcTest"));
+    {
+        const int vehicleBindingIndex = ui->horizontalLayout_4->indexOf(ui->pushButtonVehicleBindingPage);
+        if (vehicleBindingIndex >= 0) {
+            ui->horizontalLayout_4->insertWidget(vehicleBindingIndex + 1, pushButtonPlcTest);
+        } else {
+            ui->horizontalLayout_4->addWidget(pushButtonPlcTest);
+        }
+    }
+    connect(pushButtonPlcTest, &QPushButton::clicked, this, &tcpClient::onPlcTestDialogClicked);
+    loadServerDisconnectCount();
     
     // 创建便次统计信息页面（仅保留统计表格，占满整个界面）
     visualizationPage = new QWidget();
@@ -7346,6 +7365,141 @@ void tcpClient::onVehicleBindingPageClicked()
     ui->pushButtonVehicleBindingPage->setChecked(true);
 }
 
+void tcpClient::onPlcTestDialogClicked()
+{
+    ensureServerDisconnectCountForToday();
+    if (!m_plcTestDialog) {
+        m_plcTestDialog = new QDialog(this);
+        m_plcTestDialog->setWindowTitle(QStringLiteral("PLC收发测试"));
+        m_plcTestDialog->setMinimumSize(720, 480);
+        m_plcTestDialog->setAttribute(Qt::WA_DeleteOnClose, false);
+        m_plcTestDialog->setModal(false);
+
+        auto *layout = new QVBoxLayout(m_plcTestDialog);
+        m_serverDisconnectCountLabel = new QLabel(m_plcTestDialog);
+        m_serverDisconnectCountLabel->setStyleSheet(
+            QStringLiteral("font-size: 12pt; font-weight: bold; color: #1565C0;"));
+        layout->addWidget(m_serverDisconnectCountLabel);
+
+        layout->addWidget(new QLabel(QStringLiteral("PLC收发日志（仅收发相关）："), m_plcTestDialog));
+        m_plcTestLogEdit = new QPlainTextEdit(m_plcTestDialog);
+        m_plcTestLogEdit->setReadOnly(true);
+        m_plcTestLogEdit->setLineWrapMode(QPlainTextEdit::NoWrap);
+        m_plcTestLogEdit->setMaximumBlockCount(1000);
+        layout->addWidget(m_plcTestLogEdit, 1);
+
+        auto *buttonRow = new QHBoxLayout();
+        auto *clearButton = new QPushButton(QStringLiteral("清空收发日志"), m_plcTestDialog);
+        auto *closeButton = new QPushButton(QStringLiteral("关闭"), m_plcTestDialog);
+        buttonRow->addWidget(clearButton);
+        buttonRow->addStretch();
+        buttonRow->addWidget(closeButton);
+        layout->addLayout(buttonRow);
+
+        connect(clearButton, &QPushButton::clicked, this, [this]() {
+            m_plcIoLogBuffer.clear();
+            if (m_plcTestLogEdit) {
+                m_plcTestLogEdit->clear();
+            }
+        });
+        connect(closeButton, &QPushButton::clicked, m_plcTestDialog, &QDialog::hide);
+        connect(m_plcTestDialog, &QDialog::finished, this, [this]() {
+            // 隐藏后保留控件指针，下次直接 show；若被外部销毁则清空引用
+            if (!m_plcTestDialog) {
+                m_plcTestLogEdit = nullptr;
+                m_serverDisconnectCountLabel = nullptr;
+            }
+        });
+
+        if (!m_plcIoLogBuffer.isEmpty()) {
+            m_plcTestLogEdit->setPlainText(m_plcIoLogBuffer.join(QChar('\n')));
+            QTextCursor cursor = m_plcTestLogEdit->textCursor();
+            cursor.movePosition(QTextCursor::End);
+            m_plcTestLogEdit->setTextCursor(cursor);
+        }
+    }
+
+    refreshPlcTestDialogDisconnectLabel();
+    m_plcTestDialog->show();
+    m_plcTestDialog->raise();
+    m_plcTestDialog->activateWindow();
+}
+
+void tcpClient::appendPlcIoLog(const QString &message, bool isError)
+{
+    const QString timestamp = QDateTime::currentDateTime().toString(QStringLiteral("hh:mm:ss.zzz"));
+    const QString line = QStringLiteral("[%1]%2 %3")
+                             .arg(timestamp)
+                             .arg(isError ? QStringLiteral(" [错误]") : QString())
+                             .arg(message);
+    m_plcIoLogBuffer.append(line);
+    constexpr int kMaxLines = 1000;
+    while (m_plcIoLogBuffer.size() > kMaxLines) {
+        m_plcIoLogBuffer.removeFirst();
+    }
+    if (m_plcTestLogEdit) {
+        m_plcTestLogEdit->appendPlainText(line);
+    }
+}
+
+void tcpClient::ensureServerDisconnectCountForToday()
+{
+    const QDate today = QDate::currentDate();
+    if (m_serverDisconnectCountDate == today) {
+        return;
+    }
+    m_serverDisconnectCountDate = today;
+    m_serverDisconnectCount = 0;
+    saveServerDisconnectCount();
+}
+
+void tcpClient::loadServerDisconnectCount()
+{
+    QSettings settings(QCoreApplication::applicationDirPath() + QStringLiteral("/config.ini"),
+                       QSettings::IniFormat);
+    const QString dateStr = settings.value(QStringLiteral("TestMonitor/ServerDisconnectDate")).toString();
+    const QDate savedDate = QDate::fromString(dateStr, QStringLiteral("yyyy-MM-dd"));
+    const QDate today = QDate::currentDate();
+    if (savedDate == today) {
+        m_serverDisconnectCountDate = today;
+        m_serverDisconnectCount = qMax(0, settings.value(QStringLiteral("TestMonitor/ServerDisconnectCount"), 0).toInt());
+    } else {
+        m_serverDisconnectCountDate = today;
+        m_serverDisconnectCount = 0;
+        saveServerDisconnectCount();
+    }
+}
+
+void tcpClient::saveServerDisconnectCount()
+{
+    QSettings settings(QCoreApplication::applicationDirPath() + QStringLiteral("/config.ini"),
+                       QSettings::IniFormat);
+    settings.setValue(QStringLiteral("TestMonitor/ServerDisconnectDate"),
+                      m_serverDisconnectCountDate.toString(QStringLiteral("yyyy-MM-dd")));
+    settings.setValue(QStringLiteral("TestMonitor/ServerDisconnectCount"), m_serverDisconnectCount);
+    settings.sync();
+}
+
+void tcpClient::recordServerDisconnect()
+{
+    ensureServerDisconnectCountForToday();
+    ++m_serverDisconnectCount;
+    saveServerDisconnectCount();
+    refreshPlcTestDialogDisconnectLabel();
+}
+
+void tcpClient::refreshPlcTestDialogDisconnectLabel()
+{
+    if (!m_serverDisconnectCountLabel) {
+        return;
+    }
+    ensureServerDisconnectCountForToday();
+    m_serverDisconnectCountLabel->setText(
+        QStringLiteral("今日服务端断联次数：%1（日期 %2，每天自动清零）")
+            .arg(m_serverDisconnectCount)
+            .arg(m_serverDisconnectCountDate.toString(QStringLiteral("yyyy-MM-dd"))));
+}
+
 /**
  * @brief 按日期删除按钮点击处理
  */
@@ -7765,6 +7919,10 @@ void tcpClient::onSocketError(QAbstractSocket::SocketError error)
 void tcpClient::onSocketReadyRead()
 {
     QByteArray data = m_socket->readAll();
+    appendPlcIoLog(QStringLiteral("接收 PLC：%1 字节，HEX=%2")
+                       .arg(data.size())
+                       .arg(QString::fromLatin1(data.toHex(' ').toUpper())),
+                   false);
 
     // 校验通过则立即应答 PLC，再串行投递业务处理，避免处理过慢导致对端超时
     bool ackAlreadySent = false;
@@ -7778,6 +7936,7 @@ void tcpClient::onSocketReadyRead()
                 ackImmediate.append(static_cast<char>(0x00));
                 m_socket->write(ackImmediate);
                 m_socket->flush();
+                appendPlcIoLog(QStringLiteral("发送 PLC 应答：E0 00"), false);
             }
             ackAlreadySent = true;
         }
@@ -8083,6 +8242,7 @@ void tcpClient::sendData(const QByteArray &data)
 {
     if (m_socket->write(data) == -1) {
         appendToLog("发送数据失败", true);
+        appendPlcIoLog(QStringLiteral("发送 PLC 失败：%1").arg(m_socket->errorString()), true);
         return;
     }
 
@@ -8090,6 +8250,11 @@ void tcpClient::sendData(const QByteArray &data)
     QString timestamp = QDateTime::currentDateTime().toString("hh:mm:ss.zzz");
     QString logMessage = QString("[%1] 发送: %2").arg(timestamp).arg(QString::fromUtf8(data));
     appendToLog(logMessage, false);
+    appendPlcIoLog(QStringLiteral("发送 PLC：%1 字节，内容=%2 / HEX=%3")
+                       .arg(data.size())
+                       .arg(QString::fromUtf8(data))
+                       .arg(QString::fromLatin1(data.toHex(' ').toUpper())),
+                   false);
 
     ui->textEditSend->clear();
 }
@@ -8106,6 +8271,7 @@ void tcpClient::processHexData(const QByteArray &data, bool ackAlreadySent)
     if (data.size() != 78) {
         QString errorMsg = QString("接收数据长度不正确: %1 字节，期望: 78 字节").arg(data.size());
         appendToLog(errorMsg, true);
+        appendPlcIoLog(errorMsg, true);
         qWarning() << errorMsg;
         return;
     }
@@ -8118,6 +8284,7 @@ void tcpClient::processHexData(const QByteArray &data, bool ackAlreadySent)
         QString errorMsg = QString("接收数据头部不匹配，期望: 60 00 4A 00，实际: %1")
                                .arg(header.toHex(' ').toUpper());
         appendToLog(errorMsg, true);
+        appendPlcIoLog(errorMsg, true);
         qWarning() << errorMsg;
         return;
     }
@@ -8133,6 +8300,7 @@ void tcpClient::processHexData(const QByteArray &data, bool ackAlreadySent)
             ackImmediate.append(static_cast<char>(0x00));
             m_socket->write(ackImmediate);
             m_socket->flush();
+            appendPlcIoLog(QStringLiteral("发送 PLC 应答：E0 00"), false);
         }
     }
     appendToLog("已发送应答: E0 00", false);
@@ -13557,6 +13725,7 @@ void tcpClient::onServerSocketConnected()
  */
 void tcpClient::onServerSocketDisconnected()
 {
+    const bool wasConnected = m_isServerConnected;
     m_serverConnectionTimer->stop();
     m_isServerConnected = false;
     updateServerConnectionStatus(false);
@@ -13574,6 +13743,10 @@ void tcpClient::onServerSocketDisconnected()
     m_serverDataBuffer.clear();
     
     appendToLog("服务端连接已断开", false);
+    // 只统计“曾经连上后又断开”，避免重连失败误计
+    if (wasConnected) {
+        recordServerDisconnect();
+    }
     
     // 仅当非用户手动断开时启动自动重连定时器
     if (!m_serverManualDisconnect && !m_serverAutoReconnectTimer->isActive()) {

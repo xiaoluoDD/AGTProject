@@ -45,6 +45,7 @@ class QDateEdit;
 class QVBoxLayout;
 class QGridLayout;
 class QMessageBox;
+class QPlainTextEdit;
 
 /**
  * @brief 自定义QHeaderView类，支持二级表头
@@ -127,6 +128,7 @@ private slots:
     void onProductionInstructionHistoryViewClicked(); ///< 历史记录查看
     void onProductionInstructionHistoryDeleteClicked(); ///< 删除历史记录
     void onVehicleBindingPageClicked(); ///< 切换到车型绑定界面
+    void onPlcTestDialogClicked(); ///< 打开 PLC 收发测试弹窗
     void updateProjectGroupStatistics(); ///< 刷新各车型搬运数据（实托盘搬出 / 空托盘搬入）卡片
     void rebuildProjectGroupCards(QGridLayout *layout, const QList<QPair<QString, int>> &items,
                                   const QString &unit, const QString &status); ///< 更新绿色卡片（同结构则改文字，否则重建）
@@ -338,6 +340,12 @@ private:
                                                 const QString &errorMessage); ///< 追加报错记录并入库
     void updateConnectionStatus(bool connected); ///< 更新连接状态显示
     void appendToLog(const QString &message, bool isError = false); ///< 添加日志信息
+    void appendPlcIoLog(const QString &message, bool isError = false); ///< 仅写入 PLC 收发测试弹窗日志
+    void ensureServerDisconnectCountForToday(); ///< 跨天时清零服务端断联次数
+    void loadServerDisconnectCount(); ///< 从 config.ini 加载当日断联次数
+    void saveServerDisconnectCount(); ///< 保存当日断联次数到 config.ini
+    void recordServerDisconnect(); ///< 记录一次服务端断联并刷新弹窗显示
+    void refreshPlcTestDialogDisconnectLabel(); ///< 刷新测试弹窗中的断联次数
     void flushPendingLogs();      ///< 批量刷新界面日志（错误立即刷，普通日志合并）
     void trimLogDocumentIfNeeded(); ///< 限制 textEditLog 行数，防止无限增长
     void applyModernStyle();      ///< 应用现代化样式
@@ -510,6 +518,13 @@ private:
     QWidget* assemblyIndicatorPage; ///< 总成指示表页面
     QTableWidget* assemblyIndicatorTable; ///< 总成指示表表格
     QPushButton* pushButtonProductionInstructionComparePage; ///< 生产指示对比页面按钮
+    QPushButton* pushButtonPlcTest = nullptr; ///< 车型绑定旁的 PLC 收发测试按钮
+    QPointer<QDialog> m_plcTestDialog; ///< PLC 收发测试弹窗（非模态）
+    QPlainTextEdit* m_plcTestLogEdit = nullptr; ///< 测试弹窗中的 PLC 收发日志
+    QLabel* m_serverDisconnectCountLabel = nullptr; ///< 测试弹窗中的当日服务端断联次数
+    QStringList m_plcIoLogBuffer; ///< PLC 收发日志缓存（弹窗关闭后仍保留）
+    int m_serverDisconnectCount = 0; ///< 当日服务端断联次数
+    QDate m_serverDisconnectCountDate; ///< 断联次数对应的日期
     QWidget* productionInstructionComparePage; ///< 生产指示对比页面
     QTableWidget* m_productionInstructionServerInTransitTable; ///< 生产指示-服务端路上区（序号+3车型）
     QTableWidget* m_productionInstructionPlcInTransitTable; ///< 空托盘返回区（序号+映射+产线+3车型）
