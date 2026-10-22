@@ -17669,10 +17669,10 @@ void tcpClient::sendVisualizationDataToServer()
         return; // 未连接，不发送
     }
     
-    // 构建JSON数据
+    // 构建JSON数据（必须 Compact：带换行时服务端按行拆包会把首行当成非法 "{"）
     QJsonObject jsonData = buildVisualizationData();
     QJsonDocument doc(jsonData);
-    QByteArray jsonBytes = doc.toJson();
+    QByteArray jsonBytes = doc.toJson(QJsonDocument::Compact);
     
     // 发送数据
     qint64 bytesWritten = m_serverSocket->write(jsonBytes);
