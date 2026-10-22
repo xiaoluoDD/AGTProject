@@ -7371,7 +7371,7 @@ void tcpClient::onPlcTestDialogClicked()
     if (!m_plcTestDialog) {
         m_plcTestDialog = new QDialog(this);
         m_plcTestDialog->setWindowTitle(QStringLiteral("PLC收发测试"));
-        m_plcTestDialog->setMinimumSize(720, 480);
+        m_plcTestDialog->setMinimumSize(860, 560);
         m_plcTestDialog->setAttribute(Qt::WA_DeleteOnClose, false);
         m_plcTestDialog->setModal(false);
 
@@ -7381,11 +7381,13 @@ void tcpClient::onPlcTestDialogClicked()
             QStringLiteral("font-size: 12pt; font-weight: bold; color: #1565C0;"));
         layout->addWidget(m_serverDisconnectCountLabel);
 
-        layout->addWidget(new QLabel(QStringLiteral("PLC收发日志（仅收发相关）："), m_plcTestDialog));
+        layout->addWidget(new QLabel(
+            QStringLiteral("PLC收发日志：完整记录 PLC 发来的全部原始数据（含非78字节），用于对照。"),
+            m_plcTestDialog));
         m_plcTestLogEdit = new QPlainTextEdit(m_plcTestDialog);
         m_plcTestLogEdit->setReadOnly(true);
         m_plcTestLogEdit->setLineWrapMode(QPlainTextEdit::NoWrap);
-        m_plcTestLogEdit->setMaximumBlockCount(1000);
+        m_plcTestLogEdit->setMaximumBlockCount(3000);
         layout->addWidget(m_plcTestLogEdit, 1);
 
         auto *buttonRow = new QHBoxLayout();
@@ -7433,12 +7435,94 @@ void tcpClient::appendPlcIoLog(const QString &message, bool isError)
                              .arg(isError ? QStringLiteral(" [错误]") : QString())
                              .arg(message);
     m_plcIoLogBuffer.append(line);
-    constexpr int kMaxLines = 1000;
+    constexpr int kMaxLines = 3000;
     while (m_plcIoLogBuffer.size() > kMaxLines) {
         m_plcIoLogBuffer.removeFirst();
     }
     if (m_plcTestLogEdit) {
         m_plcTestLogEdit->appendPlainText(line);
+        m_plcTestLogEdit->setMaximumBlockCount(3000);
+    }
+}
+
+void tcpClient::logPlcReceivedPayload(const QByteArray &data)
+{
+    // 先完整留下 PLC 发来的原始字节，方便分包/粘包时对照。
+    QStringList hexLines;
+    for (int offset = 0; offset < data.size(); offset += 16) {
+        const QByteArray chunk = data.mid(offset, qMin(16, data.size() - offset));
+        hexLines.append(QStringLiteral("%1: %2")
+                            .arg(offset, 4, 16, QChar('0'))
+                            .arg(QString::fromLatin1(chunk.toHex(' ').toUpper()))
+                            .toUpper());
+    }
+    appendPlcIoLog(QStringLiteral("接收 PLC 原始数据：%1 字节\n%2")
+                       .arg(data.size())
+                       .arg(hexLines.join(QChar('\n'))),
+                   false);
+
+    if (data.isEmpty()) {
+        appendPlcIoLog(QStringLiteral("接收 PLC：空包"), true);
+        return;
+    }
+
+    // 按 78 字节切分对照；不足一整帧的尾部单独标出，避免漏看。
+    const QByteArray expectedHeader = QByteArray::fromHex("60004A00");
+    int frameIndex = 0;
+    int offset = 0;
+    while (offset + 78 <= data.size()) {
+        const QByteArray frame = data.mid(offset, 78);
+        ++frameIndex;
+        const bool headerOk = frame.left(4) == expectedHeader;
+        QStringList traySummary;
+        for (int i = 0; i < 3; ++i) {
+            const unsigned char status = static_cast<unsigned char>(frame.at(4 + i));
+            unsigned int modelCode = 0;
+            if (status != 0x00) {
+                const unsigned char low = static_cast<unsigned char>(frame.at(14 + i * 2));
+                const unsigned char high = static_cast<unsigned char>(frame.at(15 + i * 2));
+                modelCode = (static_cast<unsigned int>(high) << 8) | low;
+            }
+            traySummary.append(QStringLiteral("实%1=0x%2/代码%3")
+                                   .arg(i + 1)
+                                   .arg(status, 2, 16, QChar('0'))
+                                   .arg(modelCode));
+        }
+        for (int i = 0; i < 3; ++i) {
+            const unsigned char status = static_cast<unsigned char>(frame.at(7 + i));
+            unsigned int modelCode = 0;
+            if (status != 0x00) {
+                const unsigned char low = static_cast<unsigned char>(frame.at(20 + i * 2));
+                const unsigned char high = static_cast<unsigned char>(frame.at(21 + i * 2));
+                modelCode = (static_cast<unsigned int>(high) << 8) | low;
+            }
+            traySummary.append(QStringLiteral("空%1=0x%2/代码%3")
+                                   .arg(i + 1)
+                                   .arg(status, 2, 16, QChar('0'))
+                                   .arg(modelCode));
+        }
+        appendPlcIoLog(QStringLiteral("PLC帧#%1 @偏移%2：头%3；%4")
+                           .arg(frameIndex)
+                           .arg(offset)
+                           .arg(headerOk ? QStringLiteral("OK(60 00 4A 00)")
+                                         : QStringLiteral("异常(%1)").arg(
+                                               QString::fromLatin1(frame.left(4).toHex(' ').toUpper())))
+                           .arg(traySummary.join(QStringLiteral("；"))),
+                       !headerOk);
+        offset += 78;
+    }
+
+    if (offset < data.size()) {
+        const QByteArray tail = data.mid(offset);
+        appendPlcIoLog(QStringLiteral("PLC未满一帧残留：%1 字节，HEX=%2（业务不会处理，仅供对照）")
+                           .arg(tail.size())
+                           .arg(QString::fromLatin1(tail.toHex(' ').toUpper())),
+                       true);
+    }
+    if (data.size() != 78) {
+        appendPlcIoLog(QStringLiteral("提示：本次读取不是整好 78 字节（实际 %1）。完整 HEX 已记录，可对照是否粘包/半包。")
+                           .arg(data.size()),
+                       data.size() % 78 != 0);
     }
 }
 
@@ -7919,10 +8003,8 @@ void tcpClient::onSocketError(QAbstractSocket::SocketError error)
 void tcpClient::onSocketReadyRead()
 {
     QByteArray data = m_socket->readAll();
-    appendPlcIoLog(QStringLiteral("接收 PLC：%1 字节，HEX=%2")
-                       .arg(data.size())
-                       .arg(QString::fromLatin1(data.toHex(' ').toUpper())),
-                   false);
+    // 测试弹窗记录 PLC 发来的全部原始数据，便于对照粘包/半包/内容异常。
+    logPlcReceivedPayload(data);
 
     // 校验通过则立即应答 PLC，再串行投递业务处理，避免处理过慢导致对端超时
     bool ackAlreadySent = false;

@@ -341,6 +341,7 @@ private:
     void updateConnectionStatus(bool connected); ///< 更新连接状态显示
     void appendToLog(const QString &message, bool isError = false); ///< 添加日志信息
     void appendPlcIoLog(const QString &message, bool isError = false); ///< 仅写入 PLC 收发测试弹窗日志
+    void logPlcReceivedPayload(const QByteArray &data); ///< 记录 PLC 发来的全部原始数据及可解析摘要
     void ensureServerDisconnectCountForToday(); ///< 跨天时清零服务端断联次数
     void loadServerDisconnectCount(); ///< 从 config.ini 加载当日断联次数
     void saveServerDisconnectCount(); ///< 保存当日断联次数到 config.ini
