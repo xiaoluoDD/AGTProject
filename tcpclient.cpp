@@ -102,6 +102,9 @@ constexpr int kPlcInTransitVehicle2 = 4;
 constexpr int kPlcInTransitVehicle3 = 5;
 constexpr int kPlcInTransitVehicleFirst = kPlcInTransitVehicle1;
 constexpr int kPlcInTransitVehicleLast = kPlcInTransitVehicle3;
+// TEMP_TEST：路上区显示车型代码，测试结束后删除本开关及相关 helper 调用。
+constexpr bool kTempShowInTransitModelCode = true;
+constexpr int kInTransitVehicleNameRole = Qt::UserRole;
 
 QString formatProductionLineFromJson(const QJsonValue &lineValue)
 {
@@ -2229,13 +2232,15 @@ void tcpClient::setupProductionInstructionComparePage()
         (*outTable)->setColumnCount(withMappingAndLine ? 6 : 4);
         (*outTable)->setRowCount(kInTransitRows);
         if (withMappingAndLine) {
+            // TEMP_TEST：表头标明含代码，测试结束后改回「车型1/2/3」。
             (*outTable)->setHorizontalHeaderLabels(
                 QStringList() << QStringLiteral("序号") << QStringLiteral("映射") << QStringLiteral("产线")
-                              << QStringLiteral("车型1") << QStringLiteral("车型2") << QStringLiteral("车型3"));
+                              << QStringLiteral("车型1\n代码") << QStringLiteral("车型2\n代码")
+                              << QStringLiteral("车型3\n代码"));
         } else {
-            (*outTable)->setHorizontalHeaderLabels(QStringList()
-                                                   << QStringLiteral("序号") << QStringLiteral("车型1")
-                                                   << QStringLiteral("车型2") << QStringLiteral("车型3"));
+            (*outTable)->setHorizontalHeaderLabels(
+                QStringList() << QStringLiteral("序号") << QStringLiteral("车型1\n代码")
+                              << QStringLiteral("车型2\n代码") << QStringLiteral("车型3\n代码"));
         }
         (*outTable)->verticalHeader()->setVisible(false);
         (*outTable)->setAlternatingRowColors(false);
@@ -2259,7 +2264,10 @@ void tcpClient::setupProductionInstructionComparePage()
             }
         }
         configureTableRows(*outTable);
-        (*outTable)->setFixedHeight(28 * kInTransitRows + 36);
+        // TEMP_TEST：显示车型代码时行高加大，避免两行文字被裁切。
+        const int inTransitRowHeight = ProductionInstructionColumn::kTempShowInTransitModelCode ? 40 : 28;
+        (*outTable)->setFixedHeight(inTransitRowHeight * kInTransitRows + 36);
+        (*outTable)->verticalHeader()->setDefaultSectionSize(inTransitRowHeight);
         (*outTable)->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         for (int row = 0; row < kInTransitRows; ++row) {
             (*outTable)->setItem(row, 0, makeSeqItem(row));
@@ -3078,12 +3086,11 @@ void tcpClient::appendProductionInstructionInTransitRow(QTableWidget *table, con
         padded.append(QString());
     }
 
-    auto rowHasData = [table](int row) -> bool {
+    auto rowHasData = [this, table](int row) -> bool {
         for (int col = ProductionInstructionColumn::kInTransitVehicleFirst;
              col <= ProductionInstructionColumn::kInTransitVehicleLast;
              ++col) {
-            QTableWidgetItem *item = table->item(row, col);
-            if (item && !item->text().trimmed().isEmpty()) {
+            if (!inTransitVehicleNameFromItem(table->item(row, col)).isEmpty()) {
                 return true;
             }
         }
@@ -3096,10 +3103,9 @@ void tcpClient::appendProductionInstructionInTransitRow(QTableWidget *table, con
             QTableWidgetItem *item = table->item(row, col);
             if (!item) {
                 item = new QTableWidgetItem();
-                item->setTextAlignment(Qt::AlignCenter);
                 table->setItem(row, col, item);
             }
-            item->setText(vals.value(i));
+            setInTransitVehicleCell(item, vals.value(i));
         }
         if (isPlcSide) {
             applyProductionInstructionPlcInTransitRowStatus(row);
@@ -3113,14 +3119,12 @@ void tcpClient::appendProductionInstructionInTransitRow(QTableWidget *table, con
              col <= ProductionInstructionColumn::kInTransitVehicleLast;
              ++col) {
             QTableWidgetItem *fromItem = table->item(fromRow, col);
-            const QString text = fromItem ? fromItem->text().trimmed() : QString();
             QTableWidgetItem *toItem = table->item(toRow, col);
             if (!toItem) {
                 toItem = new QTableWidgetItem();
-                toItem->setTextAlignment(Qt::AlignCenter);
                 table->setItem(toRow, col, toItem);
             }
-            toItem->setText(text);
+            setInTransitVehicleCell(toItem, inTransitVehicleNameFromItem(fromItem));
         }
         if (isPlcSide) {
             applyProductionInstructionPlcInTransitRowStatus(toRow);
@@ -3187,7 +3191,12 @@ void tcpClient::appendEmptyTrayReturnToInTransit(const QString &mapping,
                 target->setTextAlignment(Qt::AlignCenter);
                 m_productionInstructionPlcInTransitTable->setItem(row, col, target);
             }
-            target->setText(source ? source->text().trimmed() : QString());
+            if (col >= ProductionInstructionColumn::kPlcInTransitVehicleFirst
+                && col <= ProductionInstructionColumn::kPlcInTransitVehicleLast) {
+                setInTransitVehicleCell(target, inTransitVehicleNameFromItem(source));
+            } else {
+                target->setText(source ? source->text().trimmed() : QString());
+            }
         }
     }
 
@@ -3199,7 +3208,12 @@ void tcpClient::appendEmptyTrayReturnToInTransit(const QString &mapping,
             item->setTextAlignment(Qt::AlignCenter);
             m_productionInstructionPlcInTransitTable->setItem(targetRow, column, item);
         }
-        item->setText(text.trimmed());
+        if (column >= ProductionInstructionColumn::kPlcInTransitVehicleFirst
+            && column <= ProductionInstructionColumn::kPlcInTransitVehicleLast) {
+            setInTransitVehicleCell(item, text);
+        } else {
+            item->setText(text.trimmed());
+        }
     };
 
     setCell(ProductionInstructionColumn::kPlcInTransitMapping, mapping);
@@ -3407,6 +3421,75 @@ QString tcpClient::resolveVehicleNameByModelCode(unsigned int modelCode) const
         }
     }
     return QString();
+}
+
+QString tcpClient::resolveModelCodeByVehicleName(const QString &modelName) const
+{
+    const QString name = modelName.trimmed();
+    if (name.isEmpty() || !ui || !ui->tableWidgetVehicleBinding) {
+        return QString();
+    }
+    for (int row = 0; row < ui->tableWidgetVehicleBinding->rowCount(); ++row) {
+        QTableWidgetItem *codeItem = ui->tableWidgetVehicleBinding->item(row, 2);
+        QTableWidgetItem *nameItem = ui->tableWidgetVehicleBinding->item(row, 3);
+        if (!codeItem || !nameItem) {
+            continue;
+        }
+        if (nameItem->text().trimmed() == name) {
+            return codeItem->text().trimmed();
+        }
+    }
+    return QString();
+}
+
+QString tcpClient::formatInTransitVehicleDisplay(const QString &modelName) const
+{
+    const QString name = modelName.trimmed();
+    if (name.isEmpty() || !ProductionInstructionColumn::kTempShowInTransitModelCode) {
+        return name;
+    }
+    const QString code = resolveModelCodeByVehicleName(name);
+    if (code.isEmpty()) {
+        return name + QStringLiteral("\n代码:?");
+    }
+    return name + QStringLiteral("\n代码:") + code;
+}
+
+QString tcpClient::parseInTransitVehicleName(const QString &displayText) const
+{
+    const QString text = displayText.trimmed();
+    if (text.isEmpty()) {
+        return QString();
+    }
+    const int newline = text.indexOf(QChar('\n'));
+    if (newline >= 0) {
+        return text.left(newline).trimmed();
+    }
+    return text;
+}
+
+void tcpClient::setInTransitVehicleCell(QTableWidgetItem *item, const QString &modelName)
+{
+    if (!item) {
+        return;
+    }
+    const QString name = modelName.trimmed();
+    item->setData(ProductionInstructionColumn::kInTransitVehicleNameRole, name);
+    item->setText(formatInTransitVehicleDisplay(name));
+    item->setTextAlignment(Qt::AlignCenter);
+}
+
+QString tcpClient::inTransitVehicleNameFromItem(const QTableWidgetItem *item) const
+{
+    if (!item) {
+        return QString();
+    }
+    const QVariant stored = item->data(ProductionInstructionColumn::kInTransitVehicleNameRole);
+    if (stored.isValid() && !stored.toString().trimmed().isEmpty()) {
+        return stored.toString().trimmed();
+    }
+    // 兼容旧格子或未写 UserRole 的拷贝路径
+    return parseInTransitVehicleName(item->text());
 }
 
 void tcpClient::compareProductionInstructionPlcWithEmptyTrayIn(const QStringList &plcModelNames,
@@ -4523,7 +4606,7 @@ void tcpClient::onProductionInstructionServerInTransitCellDoubleClicked(int row,
         m_productionInstructionServerInTransitTable->setItem(row, column, cellItem);
     }
 
-    const QString oldModel = cellItem->text().trimmed();
+    const QString oldModel = inTransitVehicleNameFromItem(cellItem);
     const QStringList modelList = getVehicleModelList();
 
     QDialog dialog(this);
@@ -4580,7 +4663,7 @@ void tcpClient::onProductionInstructionServerInTransitCellDoubleClicked(int row,
         return;
     }
 
-    cellItem->setText(newModel);
+    setInTransitVehicleCell(cellItem, newModel);
     applyProductionInstructionServerInTransitRowStatus(row);
     if (!saveProductionInstructionServerToDb()) {
         loadProductionInstructionServerFromDb();
@@ -4620,7 +4703,7 @@ void tcpClient::onProductionInstructionPlcInTransitCellDoubleClicked(int row, in
         m_productionInstructionPlcInTransitTable->setItem(row, column, cellItem);
     }
 
-    const QString oldModel = cellItem->text().trimmed();
+    const QString oldModel = inTransitVehicleNameFromItem(cellItem);
     const QStringList modelList = getVehicleModelList();
 
     QDialog dialog(this);
@@ -4677,7 +4760,7 @@ void tcpClient::onProductionInstructionPlcInTransitCellDoubleClicked(int row, in
         return;
     }
 
-    cellItem->setText(newModel);
+    setInTransitVehicleCell(cellItem, newModel);
     applyProductionInstructionPlcInTransitRowStatus(row);
     if (!saveProductionInstructionPlcToDb()) {
         loadProductionInstructionPlcFromDb();
@@ -4840,11 +4923,9 @@ void tcpClient::clearProductionInstructionServerInTransitTable(bool persist)
             QTableWidgetItem *item = m_productionInstructionServerInTransitTable->item(row, col);
             if (!item) {
                 item = new QTableWidgetItem(QString());
-                item->setTextAlignment(Qt::AlignCenter);
                 m_productionInstructionServerInTransitTable->setItem(row, col, item);
-            } else {
-                item->setText(QString());
             }
+            setInTransitVehicleCell(item, QString());
         }
         applyProductionInstructionServerInTransitRowStatus(row);
     }
@@ -4867,6 +4948,10 @@ void tcpClient::clearProductionInstructionPlcInTransitTable(bool persist)
                 item = new QTableWidgetItem(QString());
                 item->setTextAlignment(Qt::AlignCenter);
                 m_productionInstructionPlcInTransitTable->setItem(row, col, item);
+            }
+            if (col >= ProductionInstructionColumn::kPlcInTransitVehicleFirst
+                && col <= ProductionInstructionColumn::kPlcInTransitVehicleLast) {
+                setInTransitVehicleCell(item, QString());
             } else {
                 item->setText(QString());
             }
@@ -5565,17 +5650,16 @@ bool tcpClient::saveProductionInstructionServerToDb(bool manageTransaction)
         "INSERT INTO production_instruction_server (seq_no, production_line, vehicle1, vehicle2, vehicle3, "
         "confirmed, record_time) VALUES (?, ?, ?, ?, ?, ?, ?)"));
 
-    // 路上区：seq 1-7（无产线）
+    // 路上区：seq 1-7（无产线）；存库只写纯车型名，不含测试显示的代码行
     for (int row = 0; row < ProductionInstructionColumn::kInTransitRowCount; ++row) {
-        auto cellText = [this, row](int col) {
-            QTableWidgetItem *item = m_productionInstructionServerInTransitTable->item(row, col);
-            return item ? item->text().trimmed() : QString();
+        auto vehicleName = [this, row](int col) {
+            return inTransitVehicleNameFromItem(m_productionInstructionServerInTransitTable->item(row, col));
         };
         insQuery.addBindValue(row + 1);
         insQuery.addBindValue(QString());
-        insQuery.addBindValue(cellText(ProductionInstructionColumn::kInTransitVehicle1));
-        insQuery.addBindValue(cellText(ProductionInstructionColumn::kInTransitVehicle2));
-        insQuery.addBindValue(cellText(ProductionInstructionColumn::kInTransitVehicle3));
+        insQuery.addBindValue(vehicleName(ProductionInstructionColumn::kInTransitVehicle1));
+        insQuery.addBindValue(vehicleName(ProductionInstructionColumn::kInTransitVehicle2));
+        insQuery.addBindValue(vehicleName(ProductionInstructionColumn::kInTransitVehicle3));
         insQuery.addBindValue(0);
         insQuery.addBindValue(QString());
         if (!insQuery.exec()) {
@@ -5644,7 +5728,7 @@ void tcpClient::loadProductionInstructionServerFromDb()
              col <= ProductionInstructionColumn::kInTransitVehicleLast;
              ++col) {
             if (QTableWidgetItem *item = m_productionInstructionServerInTransitTable->item(row, col)) {
-                item->setText(QString());
+                setInTransitVehicleCell(item, QString());
             }
         }
     }
@@ -5672,10 +5756,9 @@ void tcpClient::loadProductionInstructionServerFromDb()
                 QTableWidgetItem *item = m_productionInstructionServerInTransitTable->item(row, col);
                 if (!item) {
                     item = new QTableWidgetItem();
-                    item->setTextAlignment(Qt::AlignCenter);
                     m_productionInstructionServerInTransitTable->setItem(row, col, item);
                 }
-                item->setText(query.value(2 + i).toString());
+                setInTransitVehicleCell(item, query.value(2 + i).toString());
             }
             continue;
         }
@@ -5752,11 +5835,14 @@ bool tcpClient::saveProductionInstructionPlcToDb(bool manageTransaction)
         "INSERT INTO production_instruction_plc (seq_no, mapped_seq, production_line, vehicle1, vehicle2, "
         "vehicle3, pending_compare, record_time, compare_status, input_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
 
-    // 空托盘返回区：seq 1-7，保存确认时带入的映射、产线和车型。
+    // 空托盘返回区：seq 1-7，保存确认时带入的映射、产线和车型（车型只存纯名称）。
     for (int row = 0; row < ProductionInstructionColumn::kInTransitRowCount; ++row) {
         auto cellText = [this, row](int col) {
             QTableWidgetItem *item = m_productionInstructionPlcInTransitTable->item(row, col);
             return item ? item->text().trimmed() : QString();
+        };
+        auto vehicleName = [this, row](int col) {
+            return inTransitVehicleNameFromItem(m_productionInstructionPlcInTransitTable->item(row, col));
         };
 
         int compareStatus = 0;
@@ -5770,9 +5856,9 @@ bool tcpClient::saveProductionInstructionPlcToDb(bool manageTransaction)
         const QString mapping = cellText(ProductionInstructionColumn::kPlcInTransitMapping);
         insQuery.addBindValue(mapping.isEmpty() ? QVariant() : QVariant(mapping.toInt()));
         insQuery.addBindValue(cellText(ProductionInstructionColumn::kPlcInTransitProductionLine));
-        insQuery.addBindValue(cellText(ProductionInstructionColumn::kPlcInTransitVehicle1));
-        insQuery.addBindValue(cellText(ProductionInstructionColumn::kPlcInTransitVehicle2));
-        insQuery.addBindValue(cellText(ProductionInstructionColumn::kPlcInTransitVehicle3));
+        insQuery.addBindValue(vehicleName(ProductionInstructionColumn::kPlcInTransitVehicle1));
+        insQuery.addBindValue(vehicleName(ProductionInstructionColumn::kPlcInTransitVehicle2));
+        insQuery.addBindValue(vehicleName(ProductionInstructionColumn::kPlcInTransitVehicle3));
         insQuery.addBindValue(0);
         insQuery.addBindValue(QString());
         insQuery.addBindValue(compareStatus);
@@ -5979,10 +6065,9 @@ void tcpClient::loadProductionInstructionPlcFromDb()
                 QTableWidgetItem *item = m_productionInstructionPlcInTransitTable->item(row, col);
                 if (!item) {
                     item = new QTableWidgetItem();
-                    item->setTextAlignment(Qt::AlignCenter);
                     m_productionInstructionPlcInTransitTable->setItem(row, col, item);
                 }
-                item->setText(query.value(2 + i).toString());
+                setInTransitVehicleCell(item, query.value(2 + i).toString());
             }
             if (compareStatus == 2) {
                 m_productionInstructionPlcInTransitSuccessRows.insert(row);
@@ -17548,15 +17633,14 @@ QJsonObject tcpClient::buildVisualizationData()
     root["statistics"] = statistics;
     
     // 两个7行×3车型的路上区表，按“从上到下、每行车型1到车型3”展开为21个槽位。
-    const auto buildTraySlots = [](const QTableWidget *table, int firstVehicleColumn) {
+    // 上报只发纯车型名，不含测试用的代码显示行。
+    const auto buildTraySlots = [this](const QTableWidget *table, int firstVehicleColumn) {
         QJsonArray traySlots;
         for (int row = 0; row < ProductionInstructionColumn::kInTransitRowCount; ++row) {
             for (int offset = 0; offset < 3; ++offset) {
                 QString modelName;
                 if (table && row < table->rowCount()) {
-                    if (QTableWidgetItem *item = table->item(row, firstVehicleColumn + offset)) {
-                        modelName = item->text().trimmed();
-                    }
+                    modelName = inTransitVehicleNameFromItem(table->item(row, firstVehicleColumn + offset));
                 }
                 traySlots.append(modelName);
             }

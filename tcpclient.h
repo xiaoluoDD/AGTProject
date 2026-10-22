@@ -293,6 +293,11 @@ private:
     void shiftProductionInstructionPlcWorkRowsUp(int fromRow); ///< PLC工作区从指定行起上移一行
     void refreshProductionInstructionServerConfirmButtonBindings(); ///< 刷新确认按钮与行号绑定
     QString resolveVehicleNameByModelCode(unsigned int modelCode) const; ///< 车型代码转名称
+    QString resolveModelCodeByVehicleName(const QString &modelName) const; ///< 车型名称转代码（测试显示用）
+    QString formatInTransitVehicleDisplay(const QString &modelName) const; ///< 路上区显示文本（可含代码）
+    QString parseInTransitVehicleName(const QString &displayText) const; ///< 从路上区显示文本还原车型名
+    void setInTransitVehicleCell(QTableWidgetItem *item, const QString &modelName); ///< 写入路上区车型格
+    QString inTransitVehicleNameFromItem(const QTableWidgetItem *item) const; ///< 读取路上区车型格纯名称
     void compareProductionInstructionPlcWithEmptyTrayIn(const QStringList &plcModelNames,
                                                         bool bypassDuplicateCheck = false); ///< PLC空托盘搬入三车型对比；恢复队列时绕过实时防重复
     void onProductionInstructionPlcPauseClicked(); ///< 暂停/继续PLC车型对比
