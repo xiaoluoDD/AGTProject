@@ -7206,6 +7206,7 @@ void tcpClient::onModelSummaryPageClicked()
                                                            << QStringLiteral("数量（件）"));
     summaryTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     summaryTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    summaryTable->setToolTip(QStringLiteral("双击车型可查看该时间范围内的明细（含具体时间）"));
     summaryTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     summaryTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     summaryTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
@@ -7213,6 +7214,121 @@ void tcpClient::onModelSummaryPageClicked()
     QLabel *totalLabel = new QLabel(&dialog);
     totalLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     mainLayout->addWidget(totalLabel);
+
+    const auto showModelDetail = [=, &dialog](int row) {
+        if (row < 0 || row >= summaryTable->rowCount()) {
+            return;
+        }
+        QTableWidgetItem *modelItem = summaryTable->item(row, 0);
+        if (!modelItem) {
+            return;
+        }
+        const QString modelName = modelItem->text().trimmed();
+        if (modelName.isEmpty()) {
+            return;
+        }
+        const QDateTime startTime = startDateEdit->dateTime();
+        const QDateTime endTime = endDateEdit->dateTime();
+        if (startTime >= endTime) {
+            QMessageBox::warning(&dialog, QStringLiteral("时间范围无效"),
+                                 QStringLiteral("开始时间必须早于结束时间"));
+            return;
+        }
+        QSqlDatabase db = QSqlDatabase::database();
+        if (!db.isOpen()) {
+            QMessageBox::warning(&dialog, QStringLiteral("查询失败"), QStringLiteral("数据库未打开"));
+            return;
+        }
+
+        QDialog detailDialog(&dialog);
+        detailDialog.setWindowTitle(QStringLiteral("车型明细 - %1").arg(modelName));
+        detailDialog.setMinimumSize(900, 520);
+        QVBoxLayout *detailLayout = new QVBoxLayout(&detailDialog);
+        QLabel *rangeLabel = new QLabel(
+            QStringLiteral("统计类型：%1　　时间：%2 ~ %3（不含结束时刻）")
+                .arg(statusCombo->currentText())
+                .arg(startTime.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")))
+                .arg(endTime.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))),
+            &detailDialog);
+        rangeLabel->setWordWrap(true);
+        detailLayout->addWidget(rangeLabel);
+
+        QTableWidget *detailTable = new QTableWidget(&detailDialog);
+        detailTable->setColumnCount(6);
+        detailTable->setHorizontalHeaderLabels(
+            QStringList() << QStringLiteral("序号") << QStringLiteral("时间") << QStringLiteral("滑槽号")
+                          << QStringLiteral("状态") << QStringLiteral("车型代码") << QStringLiteral("数量（件）"));
+        detailTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        detailTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+        detailTable->setAlternatingRowColors(true);
+        detailTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+        detailTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+        detailTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+        detailTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+        detailTable->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
+        detailTable->horizontalHeader()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
+        detailLayout->addWidget(detailTable, 1);
+
+        QLabel *detailTotalLabel = new QLabel(&detailDialog);
+        detailTotalLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        detailLayout->addWidget(detailTotalLabel);
+
+        QSqlQuery detailQuery(db);
+        detailQuery.prepare(QStringLiteral(
+            "SELECT time, slot_no, status, model_code, count FROM data_records "
+            "WHERE status = ? AND model_name = ? AND time >= ? AND time < ? "
+            "ORDER BY time ASC, id ASC"));
+        detailQuery.addBindValue(statusCombo->currentData().toString());
+        detailQuery.addBindValue(modelName);
+        detailQuery.addBindValue(startTime.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
+        detailQuery.addBindValue(endTime.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
+        if (!detailQuery.exec()) {
+            detailTotalLabel->setText(QStringLiteral("查询失败：%1").arg(detailQuery.lastError().text()));
+            detailDialog.exec();
+            return;
+        }
+
+        int trayTotal = 0;
+        int partTotal = 0;
+        while (detailQuery.next()) {
+            const int detailRow = detailTable->rowCount();
+            detailTable->insertRow(detailRow);
+            const QString timeText = detailQuery.value(0).toString();
+            const QString slotText = detailQuery.value(1).toString();
+            const QString statusText = detailQuery.value(2).toString();
+            const QString codeText = detailQuery.value(3).toString();
+            const int countValue = detailQuery.value(4).toInt();
+            auto *seqItem = new QTableWidgetItem(QString::number(detailRow + 1));
+            auto *timeItem = new QTableWidgetItem(timeText);
+            auto *slotItem = new QTableWidgetItem(slotText);
+            auto *statusItem = new QTableWidgetItem(statusText);
+            auto *codeItem = new QTableWidgetItem(codeText);
+            auto *countItem = new QTableWidgetItem(QString::number(countValue));
+            seqItem->setTextAlignment(Qt::AlignCenter);
+            timeItem->setTextAlignment(Qt::AlignCenter);
+            slotItem->setTextAlignment(Qt::AlignCenter);
+            statusItem->setTextAlignment(Qt::AlignCenter);
+            codeItem->setTextAlignment(Qt::AlignCenter);
+            countItem->setTextAlignment(Qt::AlignCenter);
+            detailTable->setItem(detailRow, 0, seqItem);
+            detailTable->setItem(detailRow, 1, timeItem);
+            detailTable->setItem(detailRow, 2, slotItem);
+            detailTable->setItem(detailRow, 3, statusItem);
+            detailTable->setItem(detailRow, 4, codeItem);
+            detailTable->setItem(detailRow, 5, countItem);
+            ++trayTotal;
+            partTotal += countValue;
+        }
+        detailTotalLabel->setText(QStringLiteral("共 %1 托，数量合计 %2 件")
+                                      .arg(trayTotal)
+                                      .arg(partTotal));
+        detailDialog.exec();
+    };
+
+    connect(summaryTable, &QTableWidget::cellDoubleClicked, &dialog,
+            [showModelDetail](int row, int) {
+                showModelDetail(row);
+            });
 
     const auto setRange = [=](const QDateTime &start, const QDateTime &end) {
         startDateEdit->setDateTime(start);
