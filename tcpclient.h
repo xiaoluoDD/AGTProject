@@ -347,11 +347,16 @@ private:
     void appendToLog(const QString &message, bool isError = false); ///< 添加日志信息
     void appendPlcIoLog(const QString &message, bool isError = false); ///< 仅写入 PLC 收发测试弹窗日志
     void logPlcReceivedPayload(const QByteArray &data); ///< 记录 PLC 发来的全部原始数据及可解析摘要
-    void ensureServerDisconnectCountForToday(); ///< 跨天时清零服务端断联次数
-    void loadServerDisconnectCount(); ///< 从 config.ini 加载当日断联次数
-    void saveServerDisconnectCount(); ///< 保存当日断联次数到 config.ini
-    void recordServerDisconnect(); ///< 记录一次服务端断联并刷新弹窗显示
-    void refreshPlcTestDialogDisconnectLabel(); ///< 刷新测试弹窗中的断联次数
+    void ensureServerDisconnectCountForToday(); ///< 跨天时清零服务端连接统计
+    void resetServerLinkStats(); ///< 清零当日服务端连接统计（不改变当前连接状态）
+    void loadServerDisconnectCount(); ///< 从 config.ini 加载当日连接统计
+    void saveServerDisconnectCount(); ///< 保存当日连接统计到 config.ini
+    void recordServerLinkUp();                           ///< 服务端连接成功：计成功次数、结算本次离线时长
+    void recordServerLinkLost(const QString &reason);    ///< 服务端连接丢失：整个链路只计一次（错误+断开信号去重）
+    void recordServerConnectFail(const QString &reason); ///< 未建立连接即失败（拒绝/超时），计重连失败
+    void recordServerHeartbeatTimeout();                 ///< 已连接但心跳连续无应答，一次异常只计一次
+    void appendServerLinkEvent(const QString &text);     ///< 追加一条连接事件（测试弹窗“最近连接事件”）
+    void refreshPlcTestDialogDisconnectLabel(); ///< 刷新测试弹窗中的服务端连接统计
     void flushPendingLogs();      ///< 批量刷新界面日志（错误立即刷，普通日志合并）
     void trimLogDocumentIfNeeded(); ///< 限制 textEditLog 行数，防止无限增长
     void applyModernStyle();      ///< 应用现代化样式
@@ -527,10 +532,21 @@ private:
     QPushButton* pushButtonPlcTest = nullptr; ///< 车型绑定旁的 PLC 收发测试按钮
     QPointer<QDialog> m_plcTestDialog; ///< PLC 收发测试弹窗（非模态）
     QPlainTextEdit* m_plcTestLogEdit = nullptr; ///< 测试弹窗中的 PLC 收发日志
-    QLabel* m_serverDisconnectCountLabel = nullptr; ///< 测试弹窗中的当日服务端断联次数
+    QLabel* m_serverDisconnectCountLabel = nullptr; ///< 测试弹窗中的当日服务端连接统计
+    QPlainTextEdit* m_serverLinkEventEdit = nullptr; ///< 测试弹窗中的最近连接事件
     QStringList m_plcIoLogBuffer; ///< PLC 收发日志缓存（弹窗关闭后仍保留）
-    int m_serverDisconnectCount = 0; ///< 当日服务端断联次数
+    int m_serverDisconnectCount = 0; ///< 当日服务端断联次数（曾连上后又异常丢失；手动断开不计）
     QDate m_serverDisconnectCountDate; ///< 断联次数对应的日期
+    int m_serverConnectSuccessCount = 0;      ///< 当日连接成功次数
+    int m_serverConnectFailCount = 0;         ///< 当日连接/重连失败次数（拒绝、超时）
+    int m_serverHeartbeatTimeoutCount = 0;    ///< 当日心跳无应答（通讯超时）次数
+    qint64 m_serverOfflineSecs = 0;           ///< 当日累计离线秒数（已结算部分）
+    bool m_serverLinkUp = false;              ///< 统计口径下的链路状态（与 m_isServerConnected 解耦，避免信号顺序影响计数）
+    bool m_serverHeartbeatEpisodeCounted = false; ///< 本次心跳异常是否已计数
+    QDateTime m_serverLinkDownSince;          ///< 本次离线起点（无效表示当前未处于待恢复的离线）
+    QDateTime m_serverLastDisconnectTime;     ///< 最近一次断联时间
+    QString m_serverLastDisconnectReason;     ///< 最近一次断联原因
+    QStringList m_serverLinkEvents;           ///< 最近连接事件（内存保留，最多 100 条）
     QWidget* productionInstructionComparePage; ///< 生产指示对比页面
     QTableWidget* m_productionInstructionServerInTransitTable; ///< 生产指示-服务端路上区（序号+3车型）
     QTableWidget* m_productionInstructionPlcInTransitTable; ///< 空托盘返回区（序号+映射+产线+3车型）

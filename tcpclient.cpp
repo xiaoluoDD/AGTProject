@@ -7579,8 +7579,29 @@ void tcpClient::onPlcTestDialogClicked()
         auto *layout = new QVBoxLayout(m_plcTestDialog);
         m_serverDisconnectCountLabel = new QLabel(m_plcTestDialog);
         m_serverDisconnectCountLabel->setStyleSheet(
-            QStringLiteral("font-size: 12pt; font-weight: bold; color: #1565C0;"));
+            QStringLiteral("font-size: 11pt; font-weight: bold; color: #1565C0;"));
         layout->addWidget(m_serverDisconnectCountLabel);
+
+        layout->addWidget(new QLabel(QStringLiteral("最近连接事件（断联 / 通讯超时 / 恢复）："), m_plcTestDialog));
+        m_serverLinkEventEdit = new QPlainTextEdit(m_plcTestDialog);
+        m_serverLinkEventEdit->setReadOnly(true);
+        m_serverLinkEventEdit->setLineWrapMode(QPlainTextEdit::NoWrap);
+        m_serverLinkEventEdit->setMaximumBlockCount(100);
+        m_serverLinkEventEdit->setFixedHeight(110);
+        if (!m_serverLinkEvents.isEmpty()) {
+            m_serverLinkEventEdit->setPlainText(m_serverLinkEvents.join(QChar('\n')));
+        }
+        layout->addWidget(m_serverLinkEventEdit);
+
+        // 离线时长需要随时间走动，弹窗可见时每秒刷新一次统计文字
+        auto *labelRefreshTimer = new QTimer(m_plcTestDialog);
+        labelRefreshTimer->setInterval(1000);
+        connect(labelRefreshTimer, &QTimer::timeout, this, [this]() {
+            if (m_plcTestDialog && m_plcTestDialog->isVisible()) {
+                refreshPlcTestDialogDisconnectLabel();
+            }
+        });
+        labelRefreshTimer->start();
 
         layout->addWidget(new QLabel(
             QStringLiteral("PLC收发日志：完整记录 PLC 发来的全部原始数据（含非78字节），用于对照。"),
@@ -7593,8 +7614,10 @@ void tcpClient::onPlcTestDialogClicked()
 
         auto *buttonRow = new QHBoxLayout();
         auto *clearButton = new QPushButton(QStringLiteral("清空收发日志"), m_plcTestDialog);
+        auto *resetStatsButton = new QPushButton(QStringLiteral("重置连接统计"), m_plcTestDialog);
         auto *closeButton = new QPushButton(QStringLiteral("关闭"), m_plcTestDialog);
         buttonRow->addWidget(clearButton);
+        buttonRow->addWidget(resetStatsButton);
         buttonRow->addStretch();
         buttonRow->addWidget(closeButton);
         layout->addLayout(buttonRow);
@@ -7605,12 +7628,32 @@ void tcpClient::onPlcTestDialogClicked()
                 m_plcTestLogEdit->clear();
             }
         });
+        connect(resetStatsButton, &QPushButton::clicked, this, [this]() {
+            if (QMessageBox::question(m_plcTestDialog, QStringLiteral("重置连接统计"),
+                                      QStringLiteral("确定要清零今日服务端连接统计吗？（不影响当前连接）"))
+                != QMessageBox::Yes) {
+                return;
+            }
+            resetServerLinkStats();
+            // 清零时若正处于离线，离线起点改为现在，避免把清零前的离线时间继续累计进来
+            if (!m_serverLinkUp && m_serverLinkDownSince.isValid()) {
+                m_serverLinkDownSince = QDateTime::currentDateTime();
+            }
+            m_serverLinkEvents.clear();
+            if (m_serverLinkEventEdit) {
+                m_serverLinkEventEdit->clear();
+            }
+            appendServerLinkEvent(QStringLiteral("统计已手动重置"));
+            saveServerDisconnectCount();
+            refreshPlcTestDialogDisconnectLabel();
+        });
         connect(closeButton, &QPushButton::clicked, m_plcTestDialog, &QDialog::hide);
         connect(m_plcTestDialog, &QDialog::finished, this, [this]() {
             // 隐藏后保留控件指针，下次直接 show；若被外部销毁则清空引用
             if (!m_plcTestDialog) {
                 m_plcTestLogEdit = nullptr;
                 m_serverDisconnectCountLabel = nullptr;
+                m_serverLinkEventEdit = nullptr;
             }
         });
 
@@ -7733,9 +7776,25 @@ void tcpClient::ensureServerDisconnectCountForToday()
     if (m_serverDisconnectCountDate == today) {
         return;
     }
+    // 跨天：清零当日统计；若跨天时仍处于离线，则离线起点顺延到新一天 0 点，避免昨天的离线时长算进今天
     m_serverDisconnectCountDate = today;
-    m_serverDisconnectCount = 0;
+    resetServerLinkStats();
+    if (m_serverLinkDownSince.isValid()) {
+        m_serverLinkDownSince = QDateTime(today, QTime(0, 0, 0));
+    }
     saveServerDisconnectCount();
+}
+
+void tcpClient::resetServerLinkStats()
+{
+    m_serverDisconnectCount = 0;
+    m_serverConnectSuccessCount = 0;
+    m_serverConnectFailCount = 0;
+    m_serverHeartbeatTimeoutCount = 0;
+    m_serverOfflineSecs = 0;
+    m_serverHeartbeatEpisodeCounted = false;
+    m_serverLastDisconnectTime = QDateTime();
+    m_serverLastDisconnectReason.clear();
 }
 
 void tcpClient::loadServerDisconnectCount()
@@ -7745,12 +7804,18 @@ void tcpClient::loadServerDisconnectCount()
     const QString dateStr = settings.value(QStringLiteral("TestMonitor/ServerDisconnectDate")).toString();
     const QDate savedDate = QDate::fromString(dateStr, QStringLiteral("yyyy-MM-dd"));
     const QDate today = QDate::currentDate();
+    m_serverDisconnectCountDate = today;
     if (savedDate == today) {
-        m_serverDisconnectCountDate = today;
         m_serverDisconnectCount = qMax(0, settings.value(QStringLiteral("TestMonitor/ServerDisconnectCount"), 0).toInt());
+        m_serverConnectSuccessCount = qMax(0, settings.value(QStringLiteral("TestMonitor/ServerConnectSuccessCount"), 0).toInt());
+        m_serverConnectFailCount = qMax(0, settings.value(QStringLiteral("TestMonitor/ServerConnectFailCount"), 0).toInt());
+        m_serverHeartbeatTimeoutCount = qMax(0, settings.value(QStringLiteral("TestMonitor/ServerHeartbeatTimeoutCount"), 0).toInt());
+        m_serverOfflineSecs = qMax<qint64>(0, settings.value(QStringLiteral("TestMonitor/ServerOfflineSecs"), 0).toLongLong());
+        m_serverLastDisconnectTime = QDateTime::fromString(
+            settings.value(QStringLiteral("TestMonitor/ServerLastDisconnectTime")).toString(), Qt::ISODate);
+        m_serverLastDisconnectReason = settings.value(QStringLiteral("TestMonitor/ServerLastDisconnectReason")).toString();
     } else {
-        m_serverDisconnectCountDate = today;
-        m_serverDisconnectCount = 0;
+        resetServerLinkStats();
         saveServerDisconnectCount();
     }
 }
@@ -7762,13 +7827,98 @@ void tcpClient::saveServerDisconnectCount()
     settings.setValue(QStringLiteral("TestMonitor/ServerDisconnectDate"),
                       m_serverDisconnectCountDate.toString(QStringLiteral("yyyy-MM-dd")));
     settings.setValue(QStringLiteral("TestMonitor/ServerDisconnectCount"), m_serverDisconnectCount);
+    settings.setValue(QStringLiteral("TestMonitor/ServerConnectSuccessCount"), m_serverConnectSuccessCount);
+    settings.setValue(QStringLiteral("TestMonitor/ServerConnectFailCount"), m_serverConnectFailCount);
+    settings.setValue(QStringLiteral("TestMonitor/ServerHeartbeatTimeoutCount"), m_serverHeartbeatTimeoutCount);
+    settings.setValue(QStringLiteral("TestMonitor/ServerOfflineSecs"), m_serverOfflineSecs);
+    settings.setValue(QStringLiteral("TestMonitor/ServerLastDisconnectTime"),
+                      m_serverLastDisconnectTime.isValid()
+                          ? m_serverLastDisconnectTime.toString(Qt::ISODate) : QString());
+    settings.setValue(QStringLiteral("TestMonitor/ServerLastDisconnectReason"), m_serverLastDisconnectReason);
     settings.sync();
 }
 
-void tcpClient::recordServerDisconnect()
+void tcpClient::appendServerLinkEvent(const QString &text)
+{
+    const QString line = QStringLiteral("[%1] %2")
+                             .arg(QDateTime::currentDateTime().toString(QStringLiteral("MM-dd hh:mm:ss")), text);
+    m_serverLinkEvents.append(line);
+    while (m_serverLinkEvents.size() > 100) {
+        m_serverLinkEvents.removeFirst();
+    }
+    if (m_serverLinkEventEdit) {
+        m_serverLinkEventEdit->appendPlainText(line);
+    }
+}
+
+void tcpClient::recordServerLinkUp()
 {
     ensureServerDisconnectCountForToday();
+    ++m_serverConnectSuccessCount;
+    m_serverLinkUp = true;
+    m_serverHeartbeatEpisodeCounted = false;
+
+    QString detail = QStringLiteral("连接成功");
+    if (m_serverLinkDownSince.isValid()) {
+        const qint64 secs = qMax<qint64>(0, m_serverLinkDownSince.secsTo(QDateTime::currentDateTime()));
+        m_serverOfflineSecs += secs;
+        detail = QStringLiteral("连接恢复，本次离线 %1 秒").arg(secs);
+        m_serverLinkDownSince = QDateTime();
+    }
+    appendServerLinkEvent(detail);
+    saveServerDisconnectCount();
+    refreshPlcTestDialogDisconnectLabel();
+}
+
+void tcpClient::recordServerLinkLost(const QString &reason)
+{
+    // 去重：对端关闭时 Qt 先发 errorOccurred 再发 disconnected，同一次丢失只计一次。
+    // 之前用 m_isServerConnected 判断，而该标志在 errorOccurred 里已被置 false，导致这类断开漏计。
+    if (!m_serverLinkUp) {
+        return;
+    }
+    m_serverLinkUp = false;
+    m_serverHeartbeatEpisodeCounted = false;
+    ensureServerDisconnectCountForToday();
+
+    if (m_serverManualDisconnect) {
+        // 用户手动断开不是故障，不计入断联次数，也不统计离线时长
+        appendServerLinkEvent(QStringLiteral("手动断开（不计入断联次数）"));
+        refreshPlcTestDialogDisconnectLabel();
+        return;
+    }
+
     ++m_serverDisconnectCount;
+    m_serverLastDisconnectTime = QDateTime::currentDateTime();
+    m_serverLastDisconnectReason = reason;
+    m_serverLinkDownSince = m_serverLastDisconnectTime;
+    appendServerLinkEvent(QStringLiteral("断联 #%1：%2").arg(m_serverDisconnectCount).arg(reason));
+    saveServerDisconnectCount();
+    refreshPlcTestDialogDisconnectLabel();
+}
+
+void tcpClient::recordServerConnectFail(const QString &reason)
+{
+    if (m_serverManualDisconnect) {
+        return;
+    }
+    ensureServerDisconnectCountForToday();
+    ++m_serverConnectFailCount;
+    saveServerDisconnectCount();
+    // 离线期间自动重连每 3 秒失败一次，逐条写事件会刷屏，只在统计里累计
+    refreshPlcTestDialogDisconnectLabel();
+    Q_UNUSED(reason);
+}
+
+void tcpClient::recordServerHeartbeatTimeout()
+{
+    if (m_serverHeartbeatEpisodeCounted) {
+        return;
+    }
+    m_serverHeartbeatEpisodeCounted = true;
+    ensureServerDisconnectCountForToday();
+    ++m_serverHeartbeatTimeoutCount;
+    appendServerLinkEvent(QStringLiteral("通讯超时 #%1：已连接但心跳连续无应答").arg(m_serverHeartbeatTimeoutCount));
     saveServerDisconnectCount();
     refreshPlcTestDialogDisconnectLabel();
 }
@@ -7779,10 +7929,42 @@ void tcpClient::refreshPlcTestDialogDisconnectLabel()
         return;
     }
     ensureServerDisconnectCountForToday();
+
+    // 累计离线 = 已结算 + 当前仍在离线的这一段
+    qint64 offlineSecs = m_serverOfflineSecs;
+    QString state;
+    if (m_serverLinkUp) {
+        state = QStringLiteral("已连接");
+    } else if (m_serverLinkDownSince.isValid()) {
+        const qint64 cur = qMax<qint64>(0, m_serverLinkDownSince.secsTo(QDateTime::currentDateTime()));
+        offlineSecs += cur;
+        state = QStringLiteral("离线中（已 %1 秒）").arg(cur);
+    } else {
+        state = QStringLiteral("未连接");
+    }
+    const qint64 h = offlineSecs / 3600;
+    const qint64 m = (offlineSecs % 3600) / 60;
+    const qint64 s = offlineSecs % 60;
+    const QString offlineText = QStringLiteral("%1 小时 %2 分 %3 秒").arg(h).arg(m).arg(s);
+
+    const QString lastText = m_serverLastDisconnectTime.isValid()
+        ? QStringLiteral("%1  %2")
+              .arg(m_serverLastDisconnectTime.toString(QStringLiteral("hh:mm:ss")), m_serverLastDisconnectReason)
+        : QStringLiteral("今日暂无");
+
     m_serverDisconnectCountLabel->setText(
-        QStringLiteral("今日服务端断联次数：%1（日期 %2，每天自动清零）")
+        QStringLiteral("今日服务端断联次数：%1　（日期 %2，每天自动清零；手动断开不计）\n"
+                       "当前状态：%3　连接成功 %4 次　重连失败 %5 次　通讯超时 %6 次\n"
+                       "累计离线：%7\n"
+                       "最近断联：%8")
             .arg(m_serverDisconnectCount)
-            .arg(m_serverDisconnectCountDate.toString(QStringLiteral("yyyy-MM-dd"))));
+            .arg(m_serverDisconnectCountDate.toString(QStringLiteral("yyyy-MM-dd")))
+            .arg(state)
+            .arg(m_serverConnectSuccessCount)
+            .arg(m_serverConnectFailCount)
+            .arg(m_serverHeartbeatTimeoutCount)
+            .arg(offlineText)
+            .arg(lastText));
 }
 
 /**
@@ -13980,6 +14162,7 @@ void tcpClient::onServerSocketConnected()
     m_serverAutoReconnectTimer->stop(); // 连接成功，停止自动重连定时器
     m_isServerConnected = true;
     updateServerConnectionStatus(true);
+    recordServerLinkUp();
 
     // 已恢复连接：关闭上一轮通讯异常提示，允许下次独立故障重新提示。
     if (m_serverCommunicationWarningDialog) {
@@ -14008,7 +14191,6 @@ void tcpClient::onServerSocketConnected()
  */
 void tcpClient::onServerSocketDisconnected()
 {
-    const bool wasConnected = m_isServerConnected;
     m_serverConnectionTimer->stop();
     m_isServerConnected = false;
     updateServerConnectionStatus(false);
@@ -14026,10 +14208,8 @@ void tcpClient::onServerSocketDisconnected()
     m_serverDataBuffer.clear();
     
     appendToLog("服务端连接已断开", false);
-    // 只统计“曾经连上后又断开”，避免重连失败误计
-    if (wasConnected) {
-        recordServerDisconnect();
-    }
+    // 只统计“曾经连上后又断开”；若 errorOccurred 已先记录同一次断联，这里会自动去重
+    recordServerLinkLost(QStringLiteral("对端关闭/连接断开"));
     
     // 仅当非用户手动断开时启动自动重连定时器
     if (!m_serverManualDisconnect && !m_serverAutoReconnectTimer->isActive()) {
@@ -14052,6 +14232,12 @@ void tcpClient::onServerSocketError(QAbstractSocket::SocketError error)
     
     QString errorMsg = m_serverSocket->errorString();
     appendToLog(QString("服务端连接错误: %1").arg(errorMsg), true);
+    // 已连上后出错 => 断联（带真实原因）；未连上就出错（拒绝/不可达）=> 重连失败
+    if (m_serverLinkUp) {
+        recordServerLinkLost(errorMsg);
+    } else {
+        recordServerConnectFail(errorMsg);
+    }
     
     // 仅当非用户手动断开时启动自动重连定时器
     if (!m_serverManualDisconnect && !m_serverAutoReconnectTimer->isActive()) {
@@ -14116,6 +14302,7 @@ void tcpClient::onServerHeartbeatPongTimeout()
     if (m_serverHeartbeatRetryCount >= 3) {
         // 重发3次后仍无应答：同一次异常只保留一个非模态提示框，不阻塞主界面也不重复堆叠。
         m_serverHeartbeatRetryCount = 0;
+        recordServerHeartbeatTimeout();
         if (!m_serverCommunicationWarningDialog) {
             QMessageBox *warningDialog = new QMessageBox(
                 QMessageBox::Warning,
@@ -14201,6 +14388,7 @@ void tcpClient::onServerConnectionTimeout()
     m_serverSocket->abort();
     appendToLog("服务端连接超时", true);
     updateServerConnectionStatus(false);
+    recordServerConnectFail(QStringLiteral("连接超时"));
     
     // 仅当非用户手动断开时启动自动重连定时器
     if (!m_serverManualDisconnect && !m_serverAutoReconnectTimer->isActive()) {
@@ -14273,6 +14461,7 @@ bool tcpClient::processSingleJsonObject(const QString &jsonString, bool saveToTa
     if (message == "pong" && success) {
         m_serverHeartbeatPongTimer->stop(); // 收到pong，停止超时检测
         m_serverHeartbeatRetryCount = 0;   // 收到pong，清零重发计数
+        m_serverHeartbeatEpisodeCounted = false; // 心跳恢复，下次异常重新计一次
         if (m_serverCommunicationWarningDialog) {
             m_serverCommunicationWarningDialog->close();
             m_serverCommunicationWarningDialog = nullptr;
