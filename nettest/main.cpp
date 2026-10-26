@@ -22,6 +22,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkProxy>
 #include <QTcpSocket>
 #include <QTextStream>
 #include <QTimer>
@@ -58,6 +59,8 @@ public:
           m_intervalMs(intervalMs), m_host(host), m_port(port)
     {
         m_sock = new QTcpSocket(this);
+        // 强制不走系统代理（VPN/Clash 等会让 Qt 报 "proxy type is invalid"）
+        m_sock->setProxy(QNetworkProxy::NoProxy);
         connect(m_sock, &QTcpSocket::connected, this, &Probe::onConnected);
         connect(m_sock, &QTcpSocket::disconnected, this, &Probe::onDisconnected);
         connect(m_sock, &QTcpSocket::readyRead, this, &Probe::onReadyRead);
@@ -276,6 +279,13 @@ static BOOL WINAPI ctrlHandler(DWORD type)
 int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
+
+    // 应用级别也禁用代理；并让控制台按 UTF-8 显示中文
+    QNetworkProxyFactory::setUseSystemConfiguration(false);
+    QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+#ifdef Q_OS_WIN
+    SetConsoleOutputCP(CP_UTF8);
+#endif
 
     QCommandLineParser parser;
     parser.setApplicationDescription("8082 链路对照测试（只发 action=test）");
