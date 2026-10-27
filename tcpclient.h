@@ -351,6 +351,7 @@ private:
     void resetServerLinkStats(); ///< 清零当日服务端连接统计（不改变当前连接状态）
     void loadServerDisconnectCount(); ///< 从 config.ini 加载当日连接统计
     void saveServerDisconnectCount(); ///< 保存当日连接统计到 config.ini
+    void loadVisualizationJsonFormat(); ///< 读取便次统计报文JSON格式开关
     void recordServerLinkUp();                           ///< 服务端连接成功：计成功次数、结算本次离线时长
     void recordServerLinkLost(const QString &reason);    ///< 服务端连接丢失：整个链路只计一次（错误+断开信号去重）
     void recordServerConnectFail(const QString &reason); ///< 未建立连接即失败（拒绝/超时），计重连失败
@@ -537,6 +538,8 @@ private:
     QStringList m_plcIoLogBuffer; ///< PLC 收发日志缓存（弹窗关闭后仍保留）
     int m_serverDisconnectCount = 0; ///< 当日服务端断联次数（曾连上后又异常丢失；手动断开不计）
     QDate m_serverDisconnectCountDate; ///< 断联次数对应的日期
+    bool m_compactVisualizationJson = true;       ///< 便次统计报文是否紧凑单行（config.ini [Server] CompactVisualizationJson）
+    bool m_visualizationJsonFormatLogged = false; ///< 是否已记录过当前格式
     int m_serverConnectSuccessCount = 0;      ///< 当日连接成功次数
     int m_serverConnectFailCount = 0;         ///< 当日连接/重连失败次数（拒绝、超时）
     int m_serverHeartbeatTimeoutCount = 0;    ///< 当日心跳无应答（通讯超时）次数

@@ -912,6 +912,7 @@ void tcpClient::setupUI()
     }
     connect(pushButtonPlcTest, &QPushButton::clicked, this, &tcpClient::onPlcTestDialogClicked);
     loadServerDisconnectCount();
+    loadVisualizationJsonFormat();
     
     // 创建便次统计信息页面（仅保留统计表格，占满整个界面）
     visualizationPage = new QWidget();
@@ -14163,6 +14164,7 @@ void tcpClient::onServerSocketConnected()
     m_isServerConnected = true;
     updateServerConnectionStatus(true);
     recordServerLinkUp();
+    loadVisualizationJsonFormat(); // 每次重连重新读取格式开关，改配置后下次重连生效
 
     // 已恢复连接：关闭上一轮通讯异常提示，允许下次独立故障重新提示。
     if (m_serverCommunicationWarningDialog) {
@@ -17848,6 +17850,28 @@ QJsonObject tcpClient::buildVisualizationData()
 }
 
 /**
+ * @brief 读取便次统计报文的 JSON 格式开关（config.ini [Server] CompactVisualizationJson，默认 true=紧凑单行）
+ *        改为 false 则发送缩进多行，用于对照排查；每次服务端重连时重新读取，改完无需重新编译。
+ */
+void tcpClient::loadVisualizationJsonFormat()
+{
+    QSettings settings(QCoreApplication::applicationDirPath() + QStringLiteral("/config.ini"),
+                       QSettings::IniFormat);
+    const QString key = QStringLiteral("Server/CompactVisualizationJson");
+    if (!settings.contains(key)) {
+        settings.setValue(key, true); // 写入默认值，方便现场直接找到并修改
+        settings.sync();
+    }
+    const bool compact = settings.value(key, true).toBool();
+    if (compact != m_compactVisualizationJson || !m_visualizationJsonFormatLogged) {
+        m_compactVisualizationJson = compact;
+        m_visualizationJsonFormatLogged = true;
+        appendToLog(compact ? QStringLiteral("便次统计报文格式：紧凑单行（Compact）")
+                            : QStringLiteral("便次统计报文格式：缩进多行（Indented，对照测试模式）"), false);
+    }
+}
+
+/**
  * @brief 发送可视化数据到服务端
  */
 void tcpClient::sendVisualizationDataToServer()
@@ -17858,10 +17882,11 @@ void tcpClient::sendVisualizationDataToServer()
         return; // 未连接，不发送
     }
     
-    // 构建JSON数据（必须 Compact：带换行时服务端按行拆包会把首行当成非法 "{"）
+    // 构建JSON数据（默认 Compact；带换行时服务端按行拆包会把首行当成非法 "{"，开关见 loadVisualizationJsonFormat）
     QJsonObject jsonData = buildVisualizationData();
     QJsonDocument doc(jsonData);
-    QByteArray jsonBytes = doc.toJson(QJsonDocument::Compact);
+    // 默认 Compact；config.ini 的 [Server] CompactVisualizationJson=false 时发送缩进多行（仅用于对照测试）
+    const QByteArray jsonBytes = doc.toJson(m_compactVisualizationJson ? QJsonDocument::Compact : QJsonDocument::Indented);
     
     // 发送数据
     qint64 bytesWritten = m_serverSocket->write(jsonBytes);
