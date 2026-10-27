@@ -913,6 +913,7 @@ void tcpClient::setupUI()
     connect(pushButtonPlcTest, &QPushButton::clicked, this, &tcpClient::onPlcTestDialogClicked);
     loadServerDisconnectCount();
     loadVisualizationJsonFormat();
+    loadReportMode();
     
     // 创建便次统计信息页面（仅保留统计表格，占满整个界面）
     visualizationPage = new QWidget();
@@ -14165,6 +14166,7 @@ void tcpClient::onServerSocketConnected()
     updateServerConnectionStatus(true);
     recordServerLinkUp();
     loadVisualizationJsonFormat(); // 每次重连重新读取格式开关，改配置后下次重连生效
+    loadReportMode();              // 每次重连重新读取上报模式开关
 
     // 已恢复连接：关闭上一轮通讯异常提示，允许下次独立故障重新提示。
     if (m_serverCommunicationWarningDialog) {
@@ -14177,8 +14179,18 @@ void tcpClient::onServerSocketConnected()
     onServerHeartbeat();
     
     // 启动可视化数据发送定时器
+    // 新连接：清空上次上报内容，保证连上后便次统计与工程组都全量上报一次
+    m_lastVisualizationPayload.clear();
+    m_lastProjectGroupPayload.clear();
+    m_lastVisualizationSentMs = -1;
+    m_lastProjectGroupSentMs = -1;
+    m_reportClock.restart();
     m_visualizationDataTimer->start();
-    appendToLog("数据发送定时器已启动（每5秒触发一次，上报便次统计与工程组数据）", false);
+    if (m_reportOnChange) {
+        appendToLog(QStringLiteral("数据上报已启动（本机每5秒检查一次，连上即全量上报，之后仅数据变化时上报，每%1秒兜底全量上报一次）").arg(m_reportRefreshSecs), false);
+    } else {
+        appendToLog("数据发送定时器已启动（每5秒触发一次，上报便次统计与工程组数据）", false);
+    }
 
     // 立即发送一次便次统计数据
     sendVisualizationDataToServer();
@@ -14461,15 +14473,23 @@ bool tcpClient::processSingleJsonObject(const QString &jsonString, bool saveToTa
     QString message = obj.value("message").toString();
     bool success = obj.value("success").toBool(false);
     if (message == "pong" && success) {
-        m_serverHeartbeatPongTimer->stop(); // 收到pong，停止超时检测
-        m_serverHeartbeatRetryCount = 0;   // 收到pong，清零重发计数
-        m_serverHeartbeatEpisodeCounted = false; // 心跳恢复，下次异常重新计一次
-        if (m_serverCommunicationWarningDialog) {
-            m_serverCommunicationWarningDialog->close();
-            m_serverCommunicationWarningDialog = nullptr;
-        }
+        markServerHeartbeatAlive();
         qDebug() << "收到服务端心跳pong应答";
         return true;
+    }
+
+    // 服务端对ping的应答有三种：pong、总装计划(assembly_plan)、零件数据(vehicle_parts)。
+    // 有待下发的计划/零件数据时服务端会用它们代替pong，因此收到这两类数据同样视为一次心跳完成，随后继续按原逻辑处理数据。
+    {
+        const QString replyAction = obj.value("action").toString();
+        const QString replyType = obj.value("type").toString();
+        const QString replyTable = obj.value("table").toString();
+        const bool isPlanReply = (replyAction == "show" && replyType == "assembly_plan");
+        const bool isPartsReply = (replyAction == "insert" && replyTable == "vehicle_parts" && replyType == "vehicleparts");
+        if (isPlanReply || isPartsReply) {
+            markServerHeartbeatAlive();
+            qDebug() << "收到服务端" << (isPlanReply ? "总装计划" : "零件数据") << "应答，视为心跳完成";
+        }
     }
     
     // 检查是否是生产数据上报（production_data类型）
@@ -17850,6 +17870,79 @@ QJsonObject tcpClient::buildVisualizationData()
 }
 
 /**
+ * @brief 心跳完成：停止pong超时检测、清零重发计数、关闭通讯超时提示（pong与总装计划/零件应答共用）
+ */
+void tcpClient::markServerHeartbeatAlive()
+{
+    m_serverHeartbeatPongTimer->stop();
+    m_serverHeartbeatRetryCount = 0;
+    m_serverHeartbeatEpisodeCounted = false; // 心跳恢复，下次异常重新计一次
+    if (m_serverCommunicationWarningDialog) {
+        m_serverCommunicationWarningDialog->close();
+        m_serverCommunicationWarningDialog = nullptr;
+    }
+}
+
+/**
+ * @brief 读取上报模式开关（config.ini [Server]）
+ *        ReportOnChange=true（默认）：连上后全量上报一次，之后仅数据变化时上报，并每 ReportRefreshSeconds 秒兜底全量上报；
+ *        ReportOnChange=false：沿用旧方式，每5秒全量上报。每次服务端重连时重新读取，改完无需重新编译。
+ */
+void tcpClient::loadReportMode()
+{
+    QSettings settings(QCoreApplication::applicationDirPath() + QStringLiteral("/config.ini"),
+                       QSettings::IniFormat);
+    const QString keyMode = QStringLiteral("Server/ReportOnChange");
+    const QString keySecs = QStringLiteral("Server/ReportRefreshSeconds");
+    if (!settings.contains(keyMode)) {
+        settings.setValue(keyMode, true);
+    }
+    if (!settings.contains(keySecs)) {
+        settings.setValue(keySecs, 60);
+    }
+    settings.sync();
+    const bool onChange = settings.value(keyMode, true).toBool();
+    const int secs = qBound(10, settings.value(keySecs, 60).toInt(), 3600);
+    if (onChange != m_reportOnChange || secs != m_reportRefreshSecs || !m_reportModeLogged) {
+        m_reportOnChange = onChange;
+        m_reportRefreshSecs = secs;
+        m_reportModeLogged = true;
+        appendToLog(onChange
+                        ? QStringLiteral("上报模式：变化上报（连上全量一次，数据变化时上报，每%1秒兜底全量）").arg(secs)
+                        : QStringLiteral("上报模式：定时全量（每5秒上报，旧方式）"), false);
+    }
+}
+
+/**
+ * @brief 判断本次是否需要上报
+ * @param payload 本次构建的报文
+ * @param lastPayload 上次成功写入的报文
+ * @param lastSentMs 上次成功上报时刻（m_reportClock），-1 表示本次连接尚未上报
+ * @param reason 输出：上报原因，用于日志核对
+ */
+bool tcpClient::shouldSendReport(const QByteArray &payload, const QByteArray &lastPayload,
+                                 qint64 lastSentMs, QString *reason) const
+{
+    if (!m_reportOnChange) {
+        *reason = QStringLiteral("定时");
+        return true;
+    }
+    if (lastSentMs < 0 || lastPayload.isEmpty()) {
+        *reason = QStringLiteral("连接后首次");
+        return true;
+    }
+    if (payload != lastPayload) {
+        *reason = QStringLiteral("数据变化");
+        return true;
+    }
+    if (m_reportClock.elapsed() - lastSentMs >= static_cast<qint64>(m_reportRefreshSecs) * 1000) {
+        *reason = QStringLiteral("兜底全量");
+        return true;
+    }
+    return false;
+}
+
+/**
  * @brief 读取便次统计报文的 JSON 格式开关（config.ini [Server] CompactVisualizationJson，默认 true=紧凑单行）
  *        改为 false 则发送缩进多行，用于对照排查；每次服务端重连时重新读取，改完无需重新编译。
  */
@@ -17881,25 +17974,31 @@ void tcpClient::sendVisualizationDataToServer()
         qDebug() << "服务端未连接，跳过发送可视化数据";
         return; // 未连接，不发送
     }
-    
-    // 构建JSON数据（默认 Compact；带换行时服务端按行拆包会把首行当成非法 "{"，开关见 loadVisualizationJsonFormat）
+
+    // 构建JSON数据
     QJsonObject jsonData = buildVisualizationData();
     QJsonDocument doc(jsonData);
     // 默认 Compact；config.ini 的 [Server] CompactVisualizationJson=false 时发送缩进多行（仅用于对照测试）
     const QByteArray jsonBytes = doc.toJson(m_compactVisualizationJson ? QJsonDocument::Compact : QJsonDocument::Indented);
-    
-    // 发送数据
-    qint64 bytesWritten = m_serverSocket->write(jsonBytes);
-    if (bytesWritten > 0) {
-        qDebug() << "已发送便次统计数据到服务端，大小:" << bytesWritten << "字节";
-        // 成功时不写入日志，减少日志量
-    } else {
-        appendToLog("发送便次统计数据到服务端失败", true);
-        qWarning() << "发送便次统计数据失败";
+
+    // 变化上报模式：内容与上次一致且未到兜底间隔时不发送；定时模式每次都发送
+    QString reason;
+    if (shouldSendReport(jsonBytes, m_lastVisualizationPayload, m_lastVisualizationSentMs, &reason)) {
+        qint64 bytesWritten = m_serverSocket->write(jsonBytes);
+        if (bytesWritten > 0) {
+            m_lastVisualizationPayload = jsonBytes;
+            m_lastVisualizationSentMs = m_reportClock.elapsed();
+            qDebug() << "已发送便次统计数据到服务端，大小:" << bytesWritten << "字节，原因:" << reason;
+            // 成功时不写入日志，减少日志量
+        } else {
+            // 写入失败：不更新“上次上报内容”，下个周期会再次尝试
+            appendToLog("发送便次统计数据到服务端失败", true);
+            qWarning() << "发送便次统计数据失败";
+        }
     }
 
     // 与便次统计报文错开1秒，避免两个JSON在同一时刻连续写入TCP流。
-    // 每个周期均触发工程组报文全量上报，不依赖本地内容变化判断。
+    // 无论便次统计本周期是否发送，都在1秒后检查工程组报文（其内部同样按变化/兜底判断）。
     if (!m_projectGroupDataTimer->isActive()) {
         m_projectGroupDataTimer->start();
     }
@@ -18036,18 +18135,27 @@ void tcpClient::sendProjectGroupDataToServer()
         qDebug() << "服务端未连接，跳过发送工程组数据";
         return; // 未连接，不发送
     }
-    
+
     // 构建JSON数据
     QJsonObject jsonData = buildProjectGroupData();
     QJsonDocument doc(jsonData);
     const QByteArray jsonBytes = doc.toJson(QJsonDocument::Compact);
 
+    // 变化上报模式：内容与上次一致且未到兜底间隔时不发送；定时模式每次都发送
+    QString reason;
+    if (!shouldSendReport(jsonBytes, m_lastProjectGroupPayload, m_lastProjectGroupSentMs, &reason)) {
+        return;
+    }
+
     // 发送数据
     qint64 bytesWritten = m_serverSocket->write(jsonBytes);
     if (bytesWritten > 0) {
-        qDebug() << "已发送工程组数据到服务端，大小:" << bytesWritten << "字节";
+        m_lastProjectGroupPayload = jsonBytes;
+        m_lastProjectGroupSentMs = m_reportClock.elapsed();
+        qDebug() << "已发送工程组数据到服务端，大小:" << bytesWritten << "字节，原因:" << reason;
         // 成功时不写入日志，减少日志量
     } else {
+        // 写入失败：不更新“上次上报内容”，下个周期会再次尝试
         appendToLog("发送工程组数据到服务端失败", true);
         qWarning() << "发送工程组数据失败";
     }

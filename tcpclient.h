@@ -4,6 +4,7 @@
 #include <QWidget>
 #include <QTcpSocket>
 #include <QTimer>
+#include <QElapsedTimer>
 #include <QThread>
 #include <QSqlDatabase>
 #include <QSqlQuery>
@@ -352,6 +353,9 @@ private:
     void loadServerDisconnectCount(); ///< 从 config.ini 加载当日连接统计
     void saveServerDisconnectCount(); ///< 保存当日连接统计到 config.ini
     void loadVisualizationJsonFormat(); ///< 读取便次统计报文JSON格式开关
+    void loadReportMode();              ///< 读取上报模式开关（变化上报/定时全量）及兜底间隔
+    bool shouldSendReport(const QByteArray &payload, const QByteArray &lastPayload, qint64 lastSentMs, QString *reason) const; ///< 判断本次是否需要上报
+    void markServerHeartbeatAlive();    ///< 收到pong或总装计划/零件应答，视为一次心跳完成
     void recordServerLinkUp();                           ///< 服务端连接成功：计成功次数、结算本次离线时长
     void recordServerLinkLost(const QString &reason);    ///< 服务端连接丢失：整个链路只计一次（错误+断开信号去重）
     void recordServerConnectFail(const QString &reason); ///< 未建立连接即失败（拒绝/超时），计重连失败
@@ -540,6 +544,14 @@ private:
     QDate m_serverDisconnectCountDate; ///< 断联次数对应的日期
     bool m_compactVisualizationJson = true;       ///< 便次统计报文是否紧凑单行（config.ini [Server] CompactVisualizationJson）
     bool m_visualizationJsonFormatLogged = false; ///< 是否已记录过当前格式
+    bool m_reportOnChange = true;                 ///< true=连上发一次、变化再发、定时兜底全量；false=沿用旧的每5秒全量上报
+    int m_reportRefreshSecs = 60;                 ///< 变化上报模式下的兜底全量上报间隔（秒）
+    bool m_reportModeLogged = false;              ///< 是否已记录过上报模式
+    QElapsedTimer m_reportClock;                  ///< 上报节拍时钟（单调时钟，不受系统改时间影响）
+    QByteArray m_lastVisualizationPayload;        ///< 上次成功写入的便次统计报文
+    QByteArray m_lastProjectGroupPayload;         ///< 上次成功写入的工程组报文
+    qint64 m_lastVisualizationSentMs = -1;        ///< 上次便次统计上报时刻（m_reportClock），-1=本次连接尚未上报
+    qint64 m_lastProjectGroupSentMs = -1;         ///< 上次工程组上报时刻（m_reportClock），-1=本次连接尚未上报
     int m_serverConnectSuccessCount = 0;      ///< 当日连接成功次数
     int m_serverConnectFailCount = 0;         ///< 当日连接/重连失败次数（拒绝、超时）
     int m_serverHeartbeatTimeoutCount = 0;    ///< 当日心跳无应答（通讯超时）次数
