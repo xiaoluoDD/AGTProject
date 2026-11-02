@@ -1660,6 +1660,36 @@ void tcpClient::setupUI()
     connect(checkBoxProductionInstructionDoubleClickEdit, &QCheckBox::toggled, this,
             &tcpClient::onProductionInstructionDoubleClickEditToggled);
     
+    // 生产指示对比页区域名称设置（保存到数据库 connection_configs）
+    groupBoxAreaNames = new QGroupBox(ui->connectionPage);
+    groupBoxAreaNames->setTitle(QStringLiteral("生产指示对比页区域名称"));
+    groupBoxAreaNames->setObjectName("groupBoxAreaNames");
+    QGridLayout* areaNamesLayout = new QGridLayout(groupBoxAreaNames);
+    areaNamesLayout->setContentsMargins(15, 15, 15, 15);
+    areaNamesLayout->setSpacing(10);
+    const QString areaCaptions[4] = {QStringLiteral("左上区域："), QStringLiteral("中上区域："),
+                                     QStringLiteral("左下区域："), QStringLiteral("中下区域：")};
+    for (int i = 0; i < 4; ++i) {
+        QLabel* caption = new QLabel(areaCaptions[i], groupBoxAreaNames);
+        m_areaNameEdits[i] = new QLineEdit(m_areaNames[i], groupBoxAreaNames);
+        m_areaNameEdits[i]->setMaxLength(20);
+        m_areaNameEdits[i]->setMinimumWidth(180);
+        areaNamesLayout->addWidget(caption, i / 2, (i % 2) * 2);
+        areaNamesLayout->addWidget(m_areaNameEdits[i], i / 2, (i % 2) * 2 + 1);
+    }
+    QPushButton* pushButtonSaveAreaNames = new QPushButton(QStringLiteral("保存名称"), groupBoxAreaNames);
+    QPushButton* pushButtonResetAreaNames = new QPushButton(QStringLiteral("恢复默认"), groupBoxAreaNames);
+    QHBoxLayout* areaNamesButtons = new QHBoxLayout();
+    areaNamesButtons->addStretch();
+    areaNamesButtons->addWidget(pushButtonResetAreaNames);
+    areaNamesButtons->addWidget(pushButtonSaveAreaNames);
+    areaNamesLayout->addLayout(areaNamesButtons, 2, 0, 1, 4);
+    areaNamesLayout->setColumnStretch(1, 1);
+    areaNamesLayout->setColumnStretch(3, 1);
+    ui->verticalLayout_2->insertWidget(4, groupBoxAreaNames);
+    connect(pushButtonSaveAreaNames, &QPushButton::clicked, this, &tcpClient::onSaveAreaNamesClicked);
+    connect(pushButtonResetAreaNames, &QPushButton::clicked, this, &tcpClient::onResetAreaNamesClicked);
+
     // 加载数据库配置到界面
     loadDatabaseConfig();
 
@@ -2364,7 +2394,8 @@ void tcpClient::setupProductionInstructionComparePage()
     serverLayout->setSpacing(8);
 
     QHBoxLayout *serverInTransitHeader = new QHBoxLayout();
-    QLabel *serverInTransitLabel = new QLabel(QStringLiteral("实托盘搬出"), serverGroup);
+    QLabel *serverInTransitLabel = new QLabel(m_areaNames[0], serverGroup);
+    m_areaNameLabels[0] = serverInTransitLabel;
     serverInTransitLabel->setStyleSheet(QStringLiteral("font-weight: bold; color: #1565C0;"));
     QPushButton *serverInTransitClearButton = new QPushButton(QStringLiteral("清空车型"), serverGroup);
     serverInTransitClearButton->setMinimumHeight(28);
@@ -2380,7 +2411,8 @@ void tcpClient::setupProductionInstructionComparePage()
             &tcpClient::onProductionInstructionServerInTransitClearClicked);
 
     QHBoxLayout *serverWorkHeader = new QHBoxLayout();
-    QLabel *serverWorkLabel = new QLabel(QStringLiteral("生产指示发送"), serverGroup);
+    QLabel *serverWorkLabel = new QLabel(m_areaNames[2], serverGroup);
+    m_areaNameLabels[2] = serverWorkLabel;
     serverWorkLabel->setStyleSheet(QStringLiteral("font-weight: bold;"));
     QPushButton *serverWorkClearButton = new QPushButton(QStringLiteral("一键清空"), serverGroup);
     serverWorkClearButton->setMinimumHeight(28);
@@ -2408,7 +2440,8 @@ void tcpClient::setupProductionInstructionComparePage()
     plcLayout->setSpacing(8);
 
     QHBoxLayout *plcInTransitHeader = new QHBoxLayout();
-    QLabel *plcInTransitLabel = new QLabel(QStringLiteral("空托盘返回"), plcGroup);
+    QLabel *plcInTransitLabel = new QLabel(m_areaNames[1], plcGroup);
+    m_areaNameLabels[1] = plcInTransitLabel;
     plcInTransitLabel->setStyleSheet(QStringLiteral("font-weight: bold; color: #1565C0;"));
     QPushButton *plcInTransitClearButton = new QPushButton(QStringLiteral("清空车型"), plcGroup);
     plcInTransitClearButton->setMinimumHeight(28);
@@ -2424,7 +2457,8 @@ void tcpClient::setupProductionInstructionComparePage()
             &tcpClient::onProductionInstructionPlcInTransitClearClicked);
 
     QHBoxLayout *plcWorkHeader = new QHBoxLayout();
-    QLabel *plcWorkLabel = new QLabel(QStringLiteral("车型对比"), plcGroup);
+    QLabel *plcWorkLabel = new QLabel(m_areaNames[3], plcGroup);
+    m_areaNameLabels[3] = plcWorkLabel;
     plcWorkLabel->setStyleSheet(QStringLiteral("font-weight: bold;"));
     QLabel *plcCompareStateLabel = new QLabel(QStringLiteral("状态：自动运行"), plcGroup);
     plcCompareStateLabel->setStyleSheet(QStringLiteral("color: #2E7D32;"));
@@ -2440,11 +2474,12 @@ void tcpClient::setupProductionInstructionComparePage()
     m_productionInstructionPlcExceptionButton = plcExceptionButton;
     m_productionInstructionPlcCompareStateLabel = plcCompareStateLabel;
     plcWorkHeader->addWidget(plcWorkLabel);
-    plcWorkHeader->addWidget(plcCompareStateLabel);
     plcWorkHeader->addStretch();
     plcWorkHeader->addWidget(plcWorkClearButton);
     plcLayout->addLayout(plcWorkHeader);
     QHBoxLayout *plcExceptionHeader = new QHBoxLayout();
+    // 状态显示在车型对比标题下一行（左侧），按钮靠右
+    plcExceptionHeader->addWidget(plcCompareStateLabel);
     plcExceptionHeader->addStretch();
     plcExceptionHeader->addWidget(plcPauseButton);
     plcExceptionHeader->addWidget(plcExceptionButton);
@@ -14016,9 +14051,16 @@ void tcpClient::loadConnectionConfig()
                 checkBoxProductionInstructionDoubleClickEdit->setChecked(
                     m_allowProductionInstructionDoubleClickEdit);
             }
+        } else if (configType.startsWith(QStringLiteral("area_name_"))) {
+            // 生产指示对比页区域名称：area_name_0..3，名称存放在 ip_address 列
+            bool idxOk = false;
+            const int idx = configType.mid(10).toInt(&idxOk);
+            if (idxOk && idx >= 0 && idx < 4 && !ip.trimmed().isEmpty()) {
+                m_areaNames[idx] = ip.trimmed();
+            }
         }
     }
-    
+    applyAreaNamesToUi();    
     qDebug() << "连接配置已从数据库加载";
 }
 
@@ -14038,6 +14080,56 @@ void tcpClient::onProductionInstructionDoubleClickEditToggled(bool checked)
     appendToLog(QStringLiteral("生产指示双击修改车型已%1").arg(checked ? QStringLiteral("开启")
                                                                      : QStringLiteral("关闭")),
                 false);
+}
+
+/**
+ * @brief 把区域名称应用到生产指示对比页标题，并同步设置页输入框
+ */
+void tcpClient::applyAreaNamesToUi()
+{
+    for (int i = 0; i < 4; ++i) {
+        if (m_areaNameLabels[i]) {
+            m_areaNameLabels[i]->setText(m_areaNames[i]);
+        }
+        if (m_areaNameEdits[i]) {
+            m_areaNameEdits[i]->setText(m_areaNames[i]);
+        }
+    }
+}
+
+/**
+ * @brief 保存四个区域名称到数据库并立即生效
+ */
+void tcpClient::onSaveAreaNamesClicked()
+{
+    QString names[4];
+    for (int i = 0; i < 4; ++i) {
+        names[i] = m_areaNameEdits[i] ? m_areaNameEdits[i]->text().trimmed() : m_areaNames[i];
+        if (names[i].isEmpty()) {
+            QMessageBox::warning(this, QStringLiteral("配置错误"), QStringLiteral("区域名称不能为空！"));
+            return;
+        }
+    }
+    for (int i = 0; i < 4; ++i) {
+        m_areaNames[i] = names[i];
+        saveConnectionConfig(QStringLiteral("area_name_%1").arg(i), names[i], 0);
+    }
+    applyAreaNamesToUi();
+    QMessageBox::information(this, QStringLiteral("保存成功"), QStringLiteral("区域名称已保存并生效。"));
+}
+
+/**
+ * @brief 把输入框恢复为默认名称（需点击“保存名称”后才写入数据库）
+ */
+void tcpClient::onResetAreaNamesClicked()
+{
+    const QString defaults[4] = {QStringLiteral("实托盘搬出"), QStringLiteral("空托盘返回"),
+                                 QStringLiteral("生产指示发送"), QStringLiteral("车型对比")};
+    for (int i = 0; i < 4; ++i) {
+        if (m_areaNameEdits[i]) {
+            m_areaNameEdits[i]->setText(defaults[i]);
+        }
+    }
 }
 
 /**

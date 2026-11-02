@@ -223,6 +223,9 @@ private slots:
     void onServerDisconnectClicked(); ///< 服务端断开按钮点击处理
     void onExceptionPopupSwitchToggled(bool checked); ///< 异常弹窗提示开关切换处理
     void onProductionInstructionDoubleClickEditToggled(bool checked); ///< 生产指示双击修改车型开关切换处理
+    void onSaveAreaNamesClicked();   ///< 保存生产指示对比页四个区域名称
+    void onResetAreaNamesClicked();  ///< 区域名称恢复默认（仅填回输入框，点保存后生效）
+    void applyAreaNamesToUi();       ///< 把区域名称应用到生产指示对比页标题
 
     // 统计信息双击编辑槽函数
     void onPlannedCountLabelDoubleClicked();   ///< 第一节便次标签双击处理
@@ -629,6 +632,13 @@ private:
     QPushButton* pushButtonSaveShiftConfig; ///< 保存班次设置按钮
     QCheckBox* checkBoxExceptionPopup; ///< 异常弹窗提示开关
     QCheckBox* checkBoxProductionInstructionDoubleClickEdit; ///< 允许双击修改生产指示车型开关
+
+    // 生产指示对比页区域名称（0=实托盘搬出 1=空托盘返回 2=生产指示发送 3=车型对比），保存在数据库 connection_configs
+    QString m_areaNames[4] = {QStringLiteral("实托盘搬出"), QStringLiteral("空托盘返回"),
+                              QStringLiteral("生产指示发送"), QStringLiteral("车型对比")};
+    QLabel* m_areaNameLabels[4] = {nullptr, nullptr, nullptr, nullptr};   ///< 生产指示对比页上的四个区域标题
+    QLineEdit* m_areaNameEdits[4] = {nullptr, nullptr, nullptr, nullptr}; ///< 设置页里的四个名称输入框
+    QGroupBox* groupBoxAreaNames = nullptr;                                ///< 设置页区域名称分组
     QString m_password;           ///< 存储的密码
     bool m_isPasswordSet;         ///< 密码是否已设置
 
