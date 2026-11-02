@@ -4465,8 +4465,154 @@ void tcpClient::onProductionInstructionServerCellDoubleClicked(int row, int colu
     appendToLog(QStringLiteral("生产指示对比：%1").arg(errorMessage), false);
 }
 
+/**
+ * @brief 删除车型对比里的一条黄色待对比行，并同步删除左侧对应的生产指示行
+ *
+ * 用于现场在异常处理里多删了PLC报文、导致后续对比顺序错位时的人工纠正。
+ * 只允许删除黄色待对比行（对比失败的红色行请先在“异常处理”里处理）。
+ * 删除后右侧、左侧后续行各自上移，并修正其余行的映射序号；空托盘返回不处理。
+ */
+void tcpClient::deleteProductionInstructionPlcCompareRow(int row)
+{
+    if (!m_productionInstructionPlcTable || !m_productionInstructionServerTable
+        || row < ProductionInstructionColumn::kDataStartRow
+        || row >= m_productionInstructionPlcTable->rowCount()) {
+        return;
+    }
+
+    QStringList plcModels;
+    bool hasVehicleData = false;
+    for (int col = ProductionInstructionColumn::kPlcVehicleFirst;
+         col <= ProductionInstructionColumn::kPlcVehicleLast; ++col) {
+        QTableWidgetItem *item = m_productionInstructionPlcTable->item(row, col);
+        const QString text = item ? item->text().trimmed() : QString();
+        plcModels << text;
+        if (!text.isEmpty()) {
+            hasVehicleData = true;
+        }
+    }
+    if (!hasVehicleData) {
+        return; // 空行无需处理
+    }
+
+    const bool isYellow = m_productionInstructionPlcPendingCompareRows.contains(row)
+                          || m_productionInstructionPlcSkippedRows.contains(row);
+    if (m_productionInstructionPlcMatchSuccessRows.contains(row)
+        || m_productionInstructionPlcMatchFailedRows.contains(row) || !isYellow) {
+        QMessageBox::information(this, QStringLiteral("无法删除"),
+                                 QStringLiteral("只能删除黄色的待对比行。\n"
+                                                "对比失败的红色行请先在“异常处理”中处理。"));
+        return;
+    }
+
+    int plcSeqNo = row + 1;
+    if (QTableWidgetItem *seqItem = m_productionInstructionPlcTable->item(row, 0)) {
+        const int parsedSeq = seqItem->text().trimmed().toInt();
+        if (parsedSeq > 0) {
+            plcSeqNo = parsedSeq;
+        }
+    }
+    int mappedSeq = 0;
+    if (QTableWidgetItem *mapItem =
+            m_productionInstructionPlcTable->item(row, ProductionInstructionColumn::kPlcMapping)) {
+        mappedSeq = mapItem->text().trimmed().toInt(); // “手动”行为0
+    }
+
+    // 左侧对应行：必须是已确认（灰色）行才一并删除。
+    int serverRow = -1;
+    QStringList serverModels;
+    if (mappedSeq > 0) {
+        const int found = findProductionInstructionServerRowBySeq(mappedSeq);
+        if (found >= ProductionInstructionColumn::kDataStartRow
+            && m_productionInstructionServerConfirmedRows.contains(found)) {
+            serverRow = found;
+            for (int col = ProductionInstructionColumn::kVehicleFirst;
+                 col <= ProductionInstructionColumn::kVehicleLast; ++col) {
+                QTableWidgetItem *item = m_productionInstructionServerTable->item(found, col);
+                serverModels << (item ? item->text().trimmed() : QString());
+            }
+        }
+    }
+
+    const QString plcText = plcModels.join(QStringLiteral(" / "));
+    const QString serverText = serverRow >= 0
+                                   ? QStringLiteral("左侧生产指示 序号%1（%2）").arg(mappedSeq).arg(serverModels.join(QStringLiteral(" / ")))
+                                   : QStringLiteral("无对应的左侧生产指示行");
+    const QString detail = QStringLiteral("车型对比 序号%1（%2）\n%3").arg(plcSeqNo).arg(plcText).arg(serverText);
+
+    if (!showPasswordDialog(QStringLiteral("删除待对比行"),
+                            QStringLiteral("请输入密码以删除下列行：\n%1").arg(detail))) {
+        return;
+    }
+    if (QMessageBox::question(this, QStringLiteral("确认删除"),
+                              QStringLiteral("确定删除以下内容吗？删除后后续行会上移，不可恢复。\n\n%1").arg(detail),
+                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+        return;
+    }
+
+    QSqlDatabase db;
+    if (!beginDatabaseTransaction(db, QStringLiteral("删除待对比行"))) {
+        return;
+    }
+
+    // 其余状态下标重映射（shift函数不处理“跳过”集合和强制对比行）。
+    QSet<int> remappedSkipped;
+    for (int r : m_productionInstructionPlcSkippedRows) {
+        if (r < row) {
+            remappedSkipped.insert(r);
+        } else if (r > row) {
+            remappedSkipped.insert(r - 1);
+        }
+    }
+    if (m_productionInstructionPlcForcedCompareRow == row) {
+        m_productionInstructionPlcForcedCompareRow = -1;
+    } else if (m_productionInstructionPlcForcedCompareRow > row) {
+        --m_productionInstructionPlcForcedCompareRow;
+    }
+    if (m_productionInstructionPlcExceptionRow > row) {
+        --m_productionInstructionPlcExceptionRow;
+    }
+
+    if (serverRow >= ProductionInstructionColumn::kDataStartRow) {
+        shiftProductionInstructionServerRowsUp(serverRow);
+        adjustProductionInstructionPlcMappingsAfterServerShift(serverRow);
+    }
+    shiftProductionInstructionPlcWorkRowsUp(row);
+    m_productionInstructionPlcSkippedRows = remappedSkipped;
+    refreshProductionInstructionPlcRowStatuses();
+
+    const bool tablesSaved = saveProductionInstructionServerToDb(false)
+                             && saveProductionInstructionPlcToDb(false)
+                             && saveProductionInstructionPlcPendingReportsToDb(false);
+    if (!tablesSaved || !commitDatabaseTransaction(db, QStringLiteral("删除待对比行"))) {
+        db.rollback();
+        loadProductionInstructionServerFromDb();
+        loadProductionInstructionPlcFromDb();
+        loadProductionInstructionPlcPendingReportsFromDb();
+        appendToLog(QStringLiteral("生产指示对比：删除待对比行保存失败，表格已从数据库恢复"), true);
+        return;
+    }
+    updateProductionInstructionPlcCompareState();
+
+    const QString message = QStringLiteral("空托盘 序号%1（映射%2）现场手动删除待对比行：%3；%4")
+                                .arg(plcSeqNo)
+                                .arg(mappedSeq > 0 ? QString::number(mappedSeq) : QStringLiteral("-"))
+                                .arg(plcText)
+                                .arg(serverRow >= 0 ? QStringLiteral("同时删除左侧生产指示序号%1").arg(mappedSeq)
+                                                    : QStringLiteral("无对应左侧生产指示行"));
+    const QString errorTime = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+    appendProductionInstructionErrorRecord(plcSeqNo, errorTime, message);
+    appendToLog(QStringLiteral("生产指示对比：%1").arg(message), false);
+}
+
 void tcpClient::onProductionInstructionPlcCellDoubleClicked(int row, int column)
 {
+    // 双击序号列：输入密码后删除该待对比行及左侧对应的生产指示行（不受“允许双击修改车型”开关限制，由密码保护）。
+    if (column == 0) {
+        deleteProductionInstructionPlcCompareRow(row);
+        return;
+    }
+
     if (!m_allowProductionInstructionDoubleClickEdit) {
         return;
     }

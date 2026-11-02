@@ -226,6 +226,7 @@ private slots:
     void onSaveAreaNamesClicked();   ///< 保存生产指示对比页四个区域名称
     void onResetAreaNamesClicked();  ///< 区域名称恢复默认（仅填回输入框，点保存后生效）
     void applyAreaNamesToUi();       ///< 把区域名称应用到生产指示对比页标题
+    void deleteProductionInstructionPlcCompareRow(int row); ///< 双击车型对比序号：输入密码后删除待对比行及左侧对应生产指示行
 
     // 统计信息双击编辑槽函数
     void onPlannedCountLabelDoubleClicked();   ///< 第一节便次标签双击处理
