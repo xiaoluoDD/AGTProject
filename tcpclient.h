@@ -278,8 +278,7 @@ private:
     void appendProductionInstructionInTransitRow(QTableWidget *table, const QStringList &vehicles,
                                                  bool isPlcSide); ///< 上路途区追加一行（未满往下写，满则挤掉第1行）
     void appendRealTrayOutToInTransit(const QStringList &vehicles); ///< 左侧「实托盘搬出」表写入
-    void appendEmptyTrayReturnToInTransit(const QString &mapping, const QString &productionLine,
-                                          const QStringList &vehicles); ///< 确认生产指示后，将映射、产线和车型滚动写入右侧「空托盘返回」底行
+    void appendEmptyTrayReturnToInTransit(const QStringList &vehicles); ///< 将PLC上报的空托盘搬入车型从下往上滚动写入右侧「空托盘返回」底行
     void clearProductionInstructionServerRow(int row); ///< 清空生产指示指定工作行
     void clearProductionInstructionPlcWorkRow(int row); ///< 清空PLC指定工作行及对比状态
     bool saveProductionInstructionServerRowToHistory(int row); ///< 保存单行生产指示到历史
