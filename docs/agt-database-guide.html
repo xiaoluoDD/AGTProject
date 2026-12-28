@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AGT 数据库查询与界面对照</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#e7eef1;font:11pt/1.62 "Microsoft YaHei",sans-serif;color:#18374b}
+article,details{background:white;margin:6mm auto;padding:12mm 14mm 18mm;width:210mm;min-height:296mm;position:relative}
+header,footer{display:flex;align-items:center;justify-content:space-between;font-size:9.5pt;color:#486476}
+header{border-bottom:2px solid #19384b;padding-bottom:3mm}
+header b{font-size:12pt;color:#006860}
+footer{position:absolute;left:14mm;right:14mm;bottom:8mm;border-top:1px solid #b5ccd1;padding-top:2mm}
+h1,h2,p{margin:0}
+h1{font-size:22pt;line-height:1.3;margin:5mm 0 2mm}
+.lead{margin-bottom:4mm;color:#456173}
+h2{font-size:13pt;line-height:1.45;margin:4.5mm 0 2mm}
+b,h2 span{color:#006b64}
+p+p{margin-top:1.6mm}
+ol{padding-left:6mm;margin:0}
+li{padding:0 0 1mm 1mm}
+li::marker{color:#00706a;font-weight:bold}
+table{width:100%;border-collapse:collapse;text-align:left;line-height:1.48;font-size:10pt}
+td,th{padding:2mm 2.4mm;border-bottom:1px solid #cbdbe1;vertical-align:middle}
+td:first-child{font-weight:bold}
+th{background:#17394e;color:white;font-weight:500}
+tr:nth-child(even) td{background:#f0f6f7}
+.compact td,.compact th{font-size:9.6pt;padding:1.7mm 2mm}
+.sql td:nth-child(2),.code td:not(:first-child),code,pre{font:10pt/1.45 Consolas,"Microsoft YaHei",monospace}
+.sql td:nth-child(2){white-space:nowrap;color:#0c5553;font-size:9.5pt}
+.sql td:first-child{width:22%}
+.sql td:last-child{white-space:nowrap;color:#006b64;font-weight:bold}
+.code td:nth-child(2){text-align:center}
+code{background:#e9f0f3;padding:0 .7mm}
+pre{font-size:10.5pt;background:#143448;color:#f8fcff;padding:3mm 4mm;white-space:pre-wrap;margin:2mm 0}
+pre b{color:#96e9d6}
+.note,.warn{font-size:10.4pt;padding:3mm 4mm;border-left:1mm solid #00776f;background:#e7f6f2;margin-top:4mm}
+.warn{background:#fff2df;border-color:#cc7d27;color:#693711}
+.hint{font-size:9.6pt;color:#496579;margin-top:1.5mm}
+details{width:min(98%,1250px);min-height:0;padding:6mm}
+summary{color:#006b64;font-weight:bold;cursor:pointer}
+details table{margin:3mm 0}#sheet2 td:last-child{white-space:pre-wrap;font:10pt/1.45 Consolas,monospace}#sheet2 td:nth-child(3){min-width:210px}#sheet2 td:last-child{min-width:460px}
+details table td:first-child{font-weight:normal}
+details input{font:inherit;padding:2mm;width:100%;margin:2mm 0;border:1px solid #aac7cb}
+@page{size:A4;margin:0}
+@media print{
+body{background:white;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+article{margin:0;break-after:page}article:not(:first-of-type) h2{margin-top:3.5mm}article:nth-of-type(3) .compact td{padding:1.5mm 2mm}article:nth-of-type(4) .compact td:first-child{width:20%}article:last-of-type{break-after:auto}details{display:none}
+}
+@media screen and (max-width:800px){
+article{width:100%;min-height:0;padding:4vw 3vw 20mm}
+table{display:block;overflow-x:auto}
+td,th{min-width:82px}pre,code{overflow-wrap:anywhere}h1{font-size:18pt}
+footer{left:3vw;right:3vw;font-size:8pt}
+}
+</style>
+</head>
+<body>
+<article>
+<header><b>AGT　 /　 滑槽记录表</b><span>01　 /　 从软件页面找表</span></header>
+<main><h1>数据库查询与界面对照</h1>
+<p class="lead">先按客户看到的页面选表，再用右侧编号查配套文件 agt-readonly.sql。表中列出的是 AGT 客户端使用的 MySQL 表，现场数据库名以运行中的客户端为准。</p>
+<h2><span>01　</span>用只读账号进入目标库</h2>
+<ol>
+<li>在客户端「系统设置」的「数据库配置」中核对主机地址、端口和数据库名。若显示 <code>localhost</code>，它指运行客户端的电脑，换一台电脑时请先向管理员确认地址。</li>
+<li>在现场批准的数据库工具中新建 MySQL 连接，填写主机、端口和专用只读账号，连接后选中目标库，打开 SQL 查询窗口。</li>
+<li>打开配套脚本，先只选中 <b>Q0</b> 执行。<code>SELECT DATABASE() AS selected_db;</code> 返回的库名必须与现场一致。结果为空或不符时，先确认所选数据库。</li>
+</ol>
+<h2><span>02　</span>搬运、车型和班次</h2>
+<table class="sql" id=""><thead><tr><th>软件页面</th><th>MySQL 表名</th><th>用于查看</th><th>查询</th></tr></thead>
+<tbody>
+<tr><td>数据表格</td><td>data_records</td><td>搬运动作、滑槽、车型、件数</td><td>Q1</td></tr>
+<tr><td>车型汇总</td><td>data_records</td><td>按车型、动作和时段计托</td><td>Q2</td></tr>
+<tr><td>车型绑定</td><td>model_bindings</td><td>装配编号、每托件数、当前托数</td><td>Q9</td></tr>
+<tr><td>各车型搬运数据</td><td>project_group_manual_counts</td><td>班次卡片的人工修正值</td><td>Q8</td></tr>
+<tr><td>便次统计信息</td><td>statistics_info</td><td>分节计划及实际便次</td><td>Q14</td></tr>
+<tr><td>上一班实际便次</td><td>shift_records</td><td>交班时保存的实际便次合计</td><td>Q15</td></tr>
+<tr><td>班次设置</td><td>shift_config</td><td>白班和夜班起止时间</td><td>Q16</td></tr>
+<tr><td>实际便次时间</td><td>actual_statistics_time_config</td><td>每班六个统计时段</td><td>Q17</td></tr>
+</tbody></table>
+<h2><span>03　</span>按问题选择查询顺序</h2>
+<p><b>少了一托</b>　用 Q1 查搬运时间和滑槽号，再用 Q9 核对代码。若明细有记录而卡片不符，再用 Q16、Q2 和 Q8 校对班次、原始托数及修正值。详见第 2 页。</p>
+<p><b>生产指示不更新或车型变红</b>　按第 3 页区分当前画面、历史和暂存。便次问题看第 4 页。</p>
+<div class="warn">只选中要执行的那一条查询。脚本中的时间、班次和车型代码都是示例，执行前按现场替换。查询报错请保留错误原文，不要自行改表、清空或补录。</div>
+</main>
+<footer><span>AGT 客户端　/　MySQL 只读查询</span><span>2026.12　　 01 / 04</span></footer>
+</article>
+<article>
+<header><b>AGT　 /　 滑槽记录表</b><span>02　 /　 搬运明细与汇总</span></header>
+<main><h1>查一条搬运记录</h1>
+<p class="lead">演示场景　2026 年 11 月 3 日 00:04 左右，PLC 空托盘 4 已搬入。操作员想知道是否已记录，以及为什么件数为 0。以下结果为模拟数据。</p>
+<h2><span>01　</span>先把 PLC 托盘号换成实际滑槽号</h2>
+<table class="" id=""><thead><tr><th>PLC 托盘</th><th>实 1</th><th>实 2</th><th>实 3</th><th>空 4</th><th>空 5</th><th>空 6</th></tr></thead>
+<tbody>
+<tr><td>实际滑槽号</td><td>2001</td><td>2002</td><td>2003</td><td><b>2103</b></td><td>2102</td><td>2101</td></tr>
+</tbody></table>
+<h2><span>02　</span>执行 Q1，按时间和滑槽缩小范围</h2>
+<p>在 Q1 排序语句前加滑槽条件。按客户端时间查 10 分钟，含开始时刻，不含结束时刻。</p>
+<pre><b>SELECT</b> id, `time`, slot_no, status, model_code, model_name, `count`
+<b>FROM</b> data_records
+<b>WHERE</b> `time` &gt;= '2026-11-03 00:00:00'
+  <b>AND</b> `time` &lt;  '2026-11-03 00:10:00'
+  <b>AND</b> slot_no = 2103
+<b>ORDER BY</b> `time` DESC, id DESC <b>LIMIT</b> 100;</pre>
+<table class="compact" id=""><thead><tr><th>id</th><th>time</th><th>slot_no</th><th>status</th><th>model_code</th><th>model_name</th><th>count</th></tr></thead>
+<tbody>
+<tr><td>编号</td><td>时间</td><td>滑槽号</td><td>送入送出状态</td><td>车型代码</td><td>车型名称</td><td>数量（件）</td></tr>
+<tr><td>801</td><td>2026-11-03 00:04:20</td><td>2103</td><td>空托盘搬入</td><td>123</td><td>示例车型 A</td><td>0</td></tr>
+</tbody></table>
+<div class="note"><b>可以确认这条搬入已保存。</b> 记录号 801 的动作、时间、滑槽和车型均符合条件。空托盘没有零件，明细为 0 件，在“空托盘搬入”的托数统计里仍算 1 托。</div>
+<h2><span>03　</span>同一条记录在不同画面上怎么核对</h2>
+<table class="compact" id=""><thead><tr><th>核对位置</th><th>操作和判读</th></tr></thead>
+<tbody>
+<tr><td>数据表格</td><td>点击时间表头选日期，再筛滑槽号与送入送出状态。导出 CSV 按整天取数，分享前截取必要行。</td></tr>
+<tr><td>车型汇总</td><td>用 Q2 按动作和车型名称计托。汇总件数等于托数乘当前绑定的每托件数。Q9 可核对绑定。明细件数则取记录当时的值。</td></tr>
+<tr><td>各车型搬运数据</td><td>用 Q16 核对班次。按相同时段、动作汇总 Q2，再查 Q8。同班次、车型、动作有修正时，卡片采用修正后的托数。</td></tr>
+<tr><td>查不到记录</td><td>先确认库名和时间。若已满 100 行，缩短时段。若为 0 行，放宽滑槽条件，再查日志中的去重、绑定缺失或插入失败信息。</td></tr>
+</tbody></table>
+<p class="hint">PLC 收发应答与数据库写入分开处理。看到 E0 00 只能确认客户端尝试应答。原始报文请查看「测试」窗口。</p>
+</main>
+<footer><span>AGT 客户端　/　MySQL 只读查询</span><span>2026.12　　 02 / 04</span></footer>
+</article>
+<article>
+<header><b>AGT　 /　 滑槽记录表</b><span>03　 /　 当前画面与历史</span></header>
+<main><h1>查生产指示与车型对比</h1>
+<p class="lead">下表按默认名称标识区域。自定义标题可用 Q18 查 connection_configs，或按位置核对。</p>
+<h2><span>01　</span>按区域找到当前数据</h2>
+<table class="compact sql" id=""><thead><tr><th>界面位置</th><th>MySQL 表名</th><th>查询</th><th>查什么</th></tr></thead>
+<tbody>
+<tr><td>左上　实托盘搬出</td><td>production_instruction_server</td><td>Q11</td><td>上方 1 至 7 行</td></tr>
+<tr><td>左下　生产指示发送</td><td>production_instruction_server</td><td>Q4</td><td>产线、车型和确认状态</td></tr>
+<tr><td>中上　空托盘返回</td><td>production_instruction_plc</td><td>Q11</td><td>新记录在第 7 行</td></tr>
+<tr><td>中下　车型对比</td><td>production_instruction_plc</td><td>Q10</td><td>映射、来源及状态</td></tr>
+<tr><td>右侧　报错记录</td><td>production_instruction_errors</td><td>Q3</td><td>当前报错原文</td></tr>
+<tr><td>异常处理</td><td>production_instruction_plc_pending_reports</td><td>Q5</td><td>异常和暂存的三车型</td></tr>
+<tr><td>实时记录</td><td>production_instruction_realtime</td><td>Q12</td><td>当班新增指示批次</td></tr>
+<tr><td>计划累计基准</td><td>assembly_plan_counters</td><td>Q7</td><td>按车型及产线核对</td></tr>
+</tbody></table>
+<div class="note"><b>下方工作区怎样找第 1 行？</b> 两张当前表的 seq_no 为 1 至 7 时表示上方区域，8 起才是下方工作区。Q4、Q10 中的 screen_no 已减 7，数据库 8 对应画面 1。空白位置也可能占行，不能用整表行数统计业务量。</div>
+<h2><span>02　</span>看懂映射、状态和报错</h2>
+<p><b>示例</b>　Q10 中 screen_no 为 2、mapped_seq 为 1、compare_status 为 3，表示中下第 2 行关联左下第 1 行且对比失败。用 Q4 找指示，用 Q3 核对双方车型，用 Q5 看暂存。</p>
+<p><b>对比状态</b>　0 未标记，1 待对比，2 对比成功，3 对比失败。历史中 4 表示人工确认通过。手动录入的行可能没有映射。队列的 receive_time 可能随保存刷新。</p>
+<h2><span>03　</span>查已经归档的内容</h2>
+<table class="compact sql" id=""><thead><tr><th>历史记录类型</th><th>MySQL 表名</th><th>查询</th><th>按哪个时间查</th></tr></thead>
+<tbody>
+<tr><td>生产指示</td><td>production_instruction_server_history</td><td>Q13</td><td>record_time</td></tr>
+<tr><td>车型对比</td><td>production_instruction_plc_history</td><td>Q6</td><td>记录时间空时用归档时间</td></tr>
+<tr><td>报错记录</td><td>production_instruction_errors_history</td><td>Q3</td><td>error_time</td></tr>
+</tbody></table>
+<p class="hint">历史表只存归档记录。历史序号无需减 7，可能重复，需同时比对时间、产线和三车型。</p>
+<div class="warn">遇到红行先保留报错和当前画面。有当前异常时，点击「继续对比」会认可并跳过该异常。请按现场授权流程处理。</div>
+</main>
+<footer><span>AGT 客户端　/　MySQL 只读查询</span><span>2026.12　　 03 / 04</span></footer>
+</article>
+<article>
+<header><b>AGT　 /　 滑槽记录表</b><span>04　 /　 统计口径</span></header>
+<main><h1>核对班次和便次</h1>
+<p class="lead">同一条 PLC 指令可包含多个托盘。便次、托数和件数需要分别核对。</p>
+<h2><span>01　</span>先确定班次，再确定统计时段</h2>
+<p>用 Q16 查看 <code>shift_config</code> 的白班和夜班时间。核对夜班时，开始日期和结束日期可能不同。例如 11 月 2 日开始的夜班，过零点后仍用 <code>2026-11-02_夜班</code> 查 Q8。</p>
+<p>用 Q17 查分段时间。按下表对应 Q14 的 stat_type，读取 count_value。</p>
+<h2><span>02　</span>便次统计信息与 statistics_info 的对应关系</h2>
+<table class="code" id="stats"><thead><tr><th>界面行</th><th>slot_index</th><th>计划项目名</th><th>实际项目名</th></tr></thead>
+<tbody>
+<tr><td>第一节便次</td><td>0</td><td>planned_count</td><td>section1_actual</td></tr>
+<tr><td>第二节便次</td><td>1</td><td>planned_section2</td><td>section2_actual</td></tr>
+<tr><td>吃饭时间</td><td>2</td><td>planned_meal</td><td>meal_actual</td></tr>
+<tr><td>第三节便次</td><td>3</td><td>delayed_count</td><td>section3_actual</td></tr>
+<tr><td>第四节便次</td><td>4</td><td>section4_count</td><td>section4_actual</td></tr>
+<tr><td>加班时间</td><td>5</td><td>planned_overtime</td><td>overtime_actual</td></tr>
+</tbody></table>
+<div class="note"><b>示例</b>　若 delayed_count 为 12、section3_actual 为 10，第三节计划为 12 便，实际为 10 便，差异为 −2 便。delayed_count 在本页代表第三节计划，不能当作延误次数。</div>
+<h2><span>03　</span>数值不符时查这四项</h2>
+<table class="compact" id=""><thead><tr><th>疑问</th><th>核对方法</th></tr></thead>
+<tbody>
+<tr><td>画面留空</td><td>未到该时段时，实际和差异可留空。计划为 0 时计划列留空。没有加班计划时，加班实际也不显示。</td></tr>
+<tr><td>便次与托数</td><td>在有效统计时段，一条包含实托盘搬出的 PLC 指令只加 1 便，即使同一条指令包含多个实托盘。</td></tr>
+<tr><td>用餐时段</td><td>本版优先将白班 11:30 至 12:15、夜班 21:15 至 22:00 的动作计入吃饭时间，其他时刻再按已配置时段判断。</td></tr>
+<tr><td>上一班便次</td><td>Q15 的 shift_records 只存交班时四节实际合计，不含吃饭和加班。上一班界面会把合计放在第二节，无法据此还原六个分段。</td></tr>
+</tbody></table>
+<div class="warn">Q14 中的 actual_count 已包含四节实际便次，不要重复相加，也不要用 total_count 替代分节核对。交接时附时间、班次、查询条件和必要的结果行，遮盖无关信息。</div>
+</main>
+<footer><span>AGT 客户端　/　MySQL 只读查询</span><span>2026.12　　 04 / 04</span></footer>
+</article>
+<details><summary>界面对照　（23 项）</summary>
+<input aria-label="筛选界面对照" type="search" placeholder="输入表名或关键词筛选">
+<table class="compact" id="sheet0"><thead><tr><th>软件页面</th><th>要查的内容</th><th>MySQL 表名</th><th>查询编号</th><th>如何核对</th></tr></thead>
+<tbody>
+<tr><td>数据表格</td><td>搬运明细及按天导出</td><td>data_records</td><td>Q1</td><td>核对时间、实际滑槽号、动作和车型。导出按自然日取数，不沿用表头筛选。</td></tr>
+<tr><td>数据表格</td><td>车型汇总与双击明细</td><td>data_records</td><td>Q2、Q1</td><td>同一时段按动作和车型名称计行数。双击汇总行可查单托记录。</td></tr>
+<tr><td>数据表格</td><td>车型汇总的数量（件）</td><td>model_bindings</td><td>Q9</td><td>托数乘当前每托件数。同名多条绑定取 id 最小的一条。Q9 按代码查，必要时改按名称查。</td></tr>
+<tr><td>各车型搬运数据</td><td>班次托数</td><td>data_records</td><td>Q2、Q16</td><td>按现场班次和绑定车型统计实托盘搬出、空托盘搬入。再查人工修正。</td></tr>
+<tr><td>各车型搬运数据</td><td>人工修正</td><td>project_group_manual_counts</td><td>Q8</td><td>按班次键、车型、动作匹配。匹配时用修正值替换统计托数，不能相加。</td></tr>
+<tr><td>车型绑定</td><td>装配编号、车型及数量</td><td>model_bindings</td><td>Q9</td><td>用十进制车型代码找绑定。区分每托件数与当前托数。</td></tr>
+<tr><td>生产指示对比</td><td>累计托数基准</td><td>assembly_plan_counters</td><td>Q7</td><td>对照同车型和同产线的累计基准。首次建立基准，后续正增量才产生新指示。</td></tr>
+<tr><td>生产指示对比</td><td>左上 实托盘搬出</td><td>production_instruction_server</td><td>Q11</td><td>seq_no 为 1 至 7。这里只存当前显示的车型，查动作时间用 Q1。</td></tr>
+<tr><td>生产指示对比</td><td>左下 生产指示发送</td><td>production_instruction_server</td><td>Q4</td><td>seq_no 从 8 起。看产线、三车型和 confirmed。空白位置不计为指示。</td></tr>
+<tr><td>生产指示对比</td><td>中上 空托盘返回</td><td>production_instruction_plc</td><td>Q11</td><td>seq_no 为 1 至 7。新收到的有效空托盘搬入写到第 7 行，时间和产线可为空。</td></tr>
+<tr><td>生产指示对比</td><td>中下 车型对比</td><td>production_instruction_plc</td><td>Q10</td><td>seq_no 从 8 起。核对待比车型、来源、映射与状态。PLC 实际报来车型另查 Q5 或 Q3。</td></tr>
+<tr><td>生产指示对比</td><td>异常处理与暂存报文</td><td>production_instruction_plc_pending_reports</td><td>Q5</td><td>当前异常和排队中的三车型。队列变化时会重写，原始收包时间以日志为准。</td></tr>
+<tr><td>生产指示对比</td><td>右侧 报错记录</td><td>production_instruction_errors</td><td>Q3</td><td>看当前错误时间、序号和报错原文。结果中 origin 为“当前”。</td></tr>
+<tr><td>生产指示对比</td><td>数据记录 / 实时记录</td><td>production_instruction_realtime</td><td>Q12</td><td>按班次清理，指示批次可含多个车型。实时记录中的夜班写作“晚班”。</td></tr>
+<tr><td>历史记录</td><td>生产指示</td><td>production_instruction_server_history</td><td>Q13</td><td>按 record_time 查。archive_time 为归档时间。序号取归档时的界面行号。</td></tr>
+<tr><td>历史记录</td><td>车型对比</td><td>production_instruction_plc_history</td><td>Q6</td><td>优先按 record_time 查，空值改用 archive_time。区分自动成功与人工通过。</td></tr>
+<tr><td>历史记录</td><td>报错记录</td><td>production_instruction_errors_history</td><td>Q3</td><td>按 error_time 查，结果中 origin 为“历史”。仅包含已归档内容。</td></tr>
+<tr><td>便次统计信息</td><td>各节计划及实际</td><td>statistics_info</td><td>Q14</td><td>stat_type 对应各节计划与实际。差异由界面按实际减计划计算。</td></tr>
+<tr><td>便次统计信息</td><td>上一班实际便次</td><td>shift_records</td><td>Q15</td><td>交班保存四节实际合计。上一班画面将合计放在第二节，无法据此还原每节。</td></tr>
+<tr><td>便次统计信息</td><td>实际便次时间设置</td><td>actual_statistics_time_config</td><td>Q17</td><td>按白班或夜班和 slot_index 核对六段时间。注意用餐时段的优先规则。</td></tr>
+<tr><td>系统设置</td><td>白班、夜班起止</td><td>shift_config</td><td>Q16</td><td>核对当前班次边界。跨午夜时结束时刻在次日。</td></tr>
+<tr><td>系统设置</td><td>生产指示对比区域名称</td><td>connection_configs</td><td>Q18</td><td>仅查询四个区域的自定义标题。未配置时看默认名称。</td></tr>
+<tr><td>测试与通信日志</td><td>PLC 原始报文、连接事件</td><td>无对应业务明细表</td><td>查日志</td><td>查看“测试”窗口和当天日志。Q5 只保留待处理的三车型，无法还原全部原始报文。</td></tr>
+</tbody></table>
+</details>
+<details><summary>字段字典　（108 项）</summary>
+<input aria-label="筛选字段字典" type="search" placeholder="输入表名或关键词筛选">
+<table class="compact" id="sheet1"><thead><tr><th>MySQL 表名</th><th>字段</th><th>中文含义</th><th>数据类型</th><th>取值或使用说明</th></tr></thead>
+<tbody>
+<tr><td>data_records</td><td>id</td><td>记录编号</td><td>INT</td><td>用于本表内定位。当前表重写时编号可能变化。</td></tr>
+<tr><td>data_records</td><td>slot_no</td><td>滑槽号</td><td>INT</td><td>按实际滑槽号查。例如 PLC 托盘 4 对应 2103。</td></tr>
+<tr><td>data_records</td><td>status</td><td>送入送出状态</td><td>VARCHAR(255)</td><td>常见实托盘搬入、实托盘搬出、空托盘搬入、空托盘搬出。</td></tr>
+<tr><td>data_records</td><td>model_name</td><td>车型名称</td><td>VARCHAR(255)</td><td>按名称核对汇总及卡片，必要时再核对代码。</td></tr>
+<tr><td>data_records</td><td>model_code</td><td>车型代码</td><td>VARCHAR(255)</td><td>文本字段。对照报文里的十进制代码查询。</td></tr>
+<tr><td>data_records</td><td>count</td><td>数量（件）</td><td>INT</td><td>该条搬运记录的件数。PLC 空托盘记录为 0 件。</td></tr>
+<tr><td>data_records</td><td>time</td><td>搬运记录时间</td><td>VARCHAR(255)</td><td>客户端处理时间，按 yyyy-MM-dd HH:mm:ss 的文本范围查询。</td></tr>
+<tr><td>data_records</td><td>record_source</td><td>来源标记</td><td>VARCHAR(16)</td><td>空来源写入时默认为 plc。仅凭此列无法证明报文来自哪一端。</td></tr>
+<tr><td>model_bindings</td><td>id</td><td>记录编号</td><td>INT</td><td>用于本表内定位。当前表重写时编号可能变化。</td></tr>
+<tr><td>model_bindings</td><td>assembly_number</td><td>装配编号</td><td>VARCHAR(255)</td><td>与车型代码分别保存，按界面同名列核对。</td></tr>
+<tr><td>model_bindings</td><td>model_code</td><td>车型代码</td><td>VARCHAR(255)</td><td>文本字段。对照报文里的十进制代码查询。</td></tr>
+<tr><td>model_bindings</td><td>model_name</td><td>车型名称</td><td>VARCHAR(255)</td><td>按名称核对汇总及卡片，必要时再核对代码。</td></tr>
+<tr><td>model_bindings</td><td>count</td><td>每托数量（件）</td><td>INT</td><td>用于计算汇总件数，不代表当班搬运的托数。</td></tr>
+<tr><td>model_bindings</td><td>current_pallet_count</td><td>当前托数</td><td>INT</td><td>绑定表当前显示值。分产线累计基准另查 Q7。</td></tr>
+<tr><td>project_group_manual_counts</td><td>shift_key</td><td>班次键</td><td>VARCHAR(64)</td><td>班次开始日期加下划线和班名，如 2026-11-02_夜班。</td></tr>
+<tr><td>project_group_manual_counts</td><td>model_name</td><td>车型名称</td><td>VARCHAR(255)</td><td>按名称核对汇总及卡片，必要时再核对代码。</td></tr>
+<tr><td>project_group_manual_counts</td><td>status</td><td>修正的搬运动作</td><td>VARCHAR(32)</td><td>实托盘搬出或空托盘搬入，分别修正。</td></tr>
+<tr><td>project_group_manual_counts</td><td>count_value</td><td>修正后托数</td><td>INT</td><td>匹配班次、车型和动作后覆盖卡片托数。0 也可以是有效修正。</td></tr>
+<tr><td>project_group_manual_counts</td><td>update_time</td><td>更新时间</td><td>VARCHAR(32)</td><td>当前记录最后更新时间，不能代替动作发生时间。</td></tr>
+<tr><td>assembly_plan_counters</td><td>plan_key</td><td>累计基准键</td><td>VARCHAR(512)</td><td>车型代码与产线组合。缺代码时用名称代替代码。</td></tr>
+<tr><td>assembly_plan_counters</td><td>vehicle_code</td><td>计划车型代码</td><td>VARCHAR(255)</td><td>允许为空，同时核对车型名称和产线。</td></tr>
+<tr><td>assembly_plan_counters</td><td>vehicle_part_name</td><td>计划车型名称</td><td>VARCHAR(255)</td><td>生产指示追加时所用的名称。</td></tr>
+<tr><td>assembly_plan_counters</td><td>production_line</td><td>产线</td><td>VARCHAR(64)</td><td>同名车型可分属不同产线。当前表上方区域可为空。</td></tr>
+<tr><td>assembly_plan_counters</td><td>plan_qty</td><td>累计托数基准</td><td>INT</td><td>下一次比较使用的基准值。发生归零或回退时会重设。</td></tr>
+<tr><td>assembly_plan_counters</td><td>update_time</td><td>基准更新时间</td><td>DATETIME</td><td>取数据库服务器当前时间。核对日志前先确认两端时钟。</td></tr>
+<tr><td>production_instruction_server</td><td>seq_no</td><td>序号</td><td>INT</td><td>上方 1 至 7。下方工作区从 8 起，减 7 得到界面序号。</td></tr>
+<tr><td>production_instruction_server</td><td>vehicle1</td><td>车型 1</td><td>VARCHAR(255)</td><td>该位置的车型名称，未填满时可为空。</td></tr>
+<tr><td>production_instruction_server</td><td>vehicle2</td><td>车型 2</td><td>VARCHAR(255)</td><td>该位置的车型名称，未填满时可为空。</td></tr>
+<tr><td>production_instruction_server</td><td>vehicle3</td><td>车型 3</td><td>VARCHAR(255)</td><td>该位置的车型名称，未填满时可为空。</td></tr>
+<tr><td>production_instruction_server</td><td>confirmed</td><td>确认状态</td><td>TINYINT</td><td>工作区 0 未确认，1 已确认。上方区域固定填 0。</td></tr>
+<tr><td>production_instruction_server</td><td>record_time</td><td>记录时间</td><td>VARCHAR(32)</td><td>当前工作行写入时间。上方区域可为空。</td></tr>
+<tr><td>production_instruction_server</td><td>production_line</td><td>产线</td><td>VARCHAR(16)</td><td>同名车型可分属不同产线。当前表上方区域可为空。</td></tr>
+<tr><td>production_instruction_plc</td><td>seq_no</td><td>序号</td><td>INT</td><td>上方 1 至 7。下方工作区从 8 起，减 7 得到界面序号。</td></tr>
+<tr><td>production_instruction_plc</td><td>input_source</td><td>行来源</td><td>VARCHAR(16)</td><td>confirm 由指示确认转入，manual 手动，plc_report 空托盘搬入。旧数据可为空。</td></tr>
+<tr><td>production_instruction_plc</td><td>vehicle1</td><td>车型 1</td><td>VARCHAR(255)</td><td>工作区存待比车型。当前表上方区域显示空托盘返回车型。</td></tr>
+<tr><td>production_instruction_plc</td><td>vehicle2</td><td>车型 2</td><td>VARCHAR(255)</td><td>工作区存待比车型。当前表上方区域显示空托盘返回车型。</td></tr>
+<tr><td>production_instruction_plc</td><td>vehicle3</td><td>车型 3</td><td>VARCHAR(255)</td><td>工作区存待比车型。当前表上方区域显示空托盘返回车型。</td></tr>
+<tr><td>production_instruction_plc</td><td>pending_compare</td><td>是否待对比</td><td>TINYINT</td><td>1 待对比。0 仅表示没有待对比标记，不能据此判断成功。</td></tr>
+<tr><td>production_instruction_plc</td><td>record_time</td><td>记录时间</td><td>VARCHAR(32)</td><td>当前工作行写入时间。上方区域可为空。</td></tr>
+<tr><td>production_instruction_plc</td><td>compare_status</td><td>对比状态</td><td>TINYINT</td><td>0 未标记，1 待对比，2 成功，3 失败。历史中 4 为人工确认通过。</td></tr>
+<tr><td>production_instruction_plc</td><td>production_line</td><td>产线</td><td>VARCHAR(16)</td><td>同名车型可分属不同产线。当前表上方区域可为空。</td></tr>
+<tr><td>production_instruction_plc</td><td>mapped_seq</td><td>映射的生产指示序号</td><td>INT</td><td>对应左侧工作区界面序号，手动行可为空。仅在同一时点核对。</td></tr>
+<tr><td>production_instruction_plc_pending_reports</td><td>id</td><td>记录编号</td><td>INT</td><td>用于本表内定位。当前表重写时编号可能变化。</td></tr>
+<tr><td>production_instruction_plc_pending_reports</td><td>receive_time</td><td>队列保存时间</td><td>VARCHAR(32)</td><td>队列重写时会刷新。追溯首次接收时间请查看 PLC 收发日志。</td></tr>
+<tr><td>production_instruction_plc_pending_reports</td><td>vehicle1</td><td>车型 1</td><td>VARCHAR(255)</td><td>PLC 报文内该位置的车型。</td></tr>
+<tr><td>production_instruction_plc_pending_reports</td><td>vehicle2</td><td>车型 2</td><td>VARCHAR(255)</td><td>PLC 报文内该位置的车型。</td></tr>
+<tr><td>production_instruction_plc_pending_reports</td><td>vehicle3</td><td>车型 3</td><td>VARCHAR(255)</td><td>PLC 报文内该位置的车型。</td></tr>
+<tr><td>production_instruction_plc_pending_reports</td><td>report_status</td><td>报文状态</td><td>VARCHAR(16)</td><td>queued 为排队，exception 为当前异常。</td></tr>
+<tr><td>production_instruction_plc_pending_reports</td><td>is_current_exception</td><td>当前异常标记</td><td>TINYINT</td><td>1 为当前异常，0 为排队报文。</td></tr>
+<tr><td>production_instruction_plc_pending_reports</td><td>exception_row</td><td>异常行索引</td><td>INT</td><td>从 0 开始，界面序号为该值加 1。普通排队行可为空。</td></tr>
+<tr><td>production_instruction_errors</td><td>id</td><td>记录编号</td><td>INT</td><td>用于本表内定位。当前表重写时编号可能变化。</td></tr>
+<tr><td>production_instruction_errors</td><td>seq_no</td><td>报错关联序号</td><td>INT</td><td>结合报错时间和原文核对关联行，序号可能重复。</td></tr>
+<tr><td>production_instruction_errors</td><td>error_time</td><td>报错时间</td><td>VARCHAR(32)</td><td>按此时间核对报错日期及日志。</td></tr>
+<tr><td>production_instruction_errors</td><td>error_message</td><td>报错信息</td><td>TEXT</td><td>记录报错原文，可能含双方车型、映射号或人工操作。</td></tr>
+<tr><td>production_instruction_realtime</td><td>id</td><td>记录编号</td><td>INT</td><td>用于本表内定位。当前表重写时编号可能变化。</td></tr>
+<tr><td>production_instruction_realtime</td><td>record_time</td><td>本批指示时间</td><td>VARCHAR(32)</td><td>当班新增指示的写入时间。</td></tr>
+<tr><td>production_instruction_realtime</td><td>vehicle_names</td><td>生产指示车型</td><td>TEXT</td><td>同批新增的多个车型用英文逗号分隔，一行可以包含多托。</td></tr>
+<tr><td>production_instruction_realtime</td><td>shift_type</td><td>实时记录班次</td><td>VARCHAR(16)</td><td>白班或晚班。此表用“晚班”表示夜班。</td></tr>
+<tr><td>production_instruction_server_history</td><td>id</td><td>记录编号</td><td>INT</td><td>用于本表内定位。当前表重写时编号可能变化。</td></tr>
+<tr><td>production_instruction_server_history</td><td>archive_time</td><td>归档时间</td><td>VARCHAR(32)</td><td>保存到历史表的时间，可能晚于记录或报错时间。</td></tr>
+<tr><td>production_instruction_server_history</td><td>seq_no</td><td>归档时界面序号</td><td>INT</td><td>直接读取，不减 7。序号可能重复，需结合时间和产线。</td></tr>
+<tr><td>production_instruction_server_history</td><td>vehicle1</td><td>车型 1</td><td>VARCHAR(255)</td><td>该位置的车型名称，未填满时可为空。</td></tr>
+<tr><td>production_instruction_server_history</td><td>vehicle2</td><td>车型 2</td><td>VARCHAR(255)</td><td>该位置的车型名称，未填满时可为空。</td></tr>
+<tr><td>production_instruction_server_history</td><td>vehicle3</td><td>车型 3</td><td>VARCHAR(255)</td><td>该位置的车型名称，未填满时可为空。</td></tr>
+<tr><td>production_instruction_server_history</td><td>confirmed</td><td>确认状态</td><td>TINYINT</td><td>工作区 0 未确认，1 已确认。上方区域固定填 0。</td></tr>
+<tr><td>production_instruction_server_history</td><td>record_time</td><td>原工作行时间</td><td>VARCHAR(32)</td><td>界面按该时间筛选。缺失时另外按归档时间核实。</td></tr>
+<tr><td>production_instruction_server_history</td><td>production_line</td><td>归档产线</td><td>VARCHAR(16)</td><td>结合原记录时间和三车型核对。</td></tr>
+<tr><td>production_instruction_plc_history</td><td>id</td><td>记录编号</td><td>INT</td><td>用于本表内定位。当前表重写时编号可能变化。</td></tr>
+<tr><td>production_instruction_plc_history</td><td>archive_time</td><td>归档时间</td><td>VARCHAR(32)</td><td>保存到历史表的时间，可能晚于记录或报错时间。</td></tr>
+<tr><td>production_instruction_plc_history</td><td>seq_no</td><td>归档时界面序号</td><td>INT</td><td>直接读取，不减 7。序号可能重复，需结合时间和产线。</td></tr>
+<tr><td>production_instruction_plc_history</td><td>input_source</td><td>行来源</td><td>VARCHAR(16)</td><td>confirm 由指示确认转入，manual 手动，plc_report 空托盘搬入。旧数据可为空。</td></tr>
+<tr><td>production_instruction_plc_history</td><td>vehicle1</td><td>车型 1</td><td>VARCHAR(255)</td><td>归档的工作区车型。核对 PLC 实际上报时请同时查报错原文或日志。</td></tr>
+<tr><td>production_instruction_plc_history</td><td>vehicle2</td><td>车型 2</td><td>VARCHAR(255)</td><td>归档的工作区车型。核对 PLC 实际上报时请同时查报错原文或日志。</td></tr>
+<tr><td>production_instruction_plc_history</td><td>vehicle3</td><td>车型 3</td><td>VARCHAR(255)</td><td>归档的工作区车型。核对 PLC 实际上报时请同时查报错原文或日志。</td></tr>
+<tr><td>production_instruction_plc_history</td><td>pending_compare</td><td>是否待对比</td><td>TINYINT</td><td>1 待对比。0 仅表示没有待对比标记，不能据此判断成功。</td></tr>
+<tr><td>production_instruction_plc_history</td><td>record_time</td><td>原工作行时间</td><td>VARCHAR(32)</td><td>界面优先用该时间筛选。空值时取归档时间。</td></tr>
+<tr><td>production_instruction_plc_history</td><td>compare_status</td><td>对比状态</td><td>TINYINT</td><td>0 未标记，1 待对比，2 成功，3 失败。历史中 4 为人工确认通过。</td></tr>
+<tr><td>production_instruction_plc_history</td><td>production_line</td><td>归档产线</td><td>VARCHAR(16)</td><td>结合原记录时间和三车型核对。</td></tr>
+<tr><td>production_instruction_plc_history</td><td>mapped_seq</td><td>映射的生产指示序号</td><td>INT</td><td>对应左侧工作区界面序号，手动行可为空。仅在同一时点核对。</td></tr>
+<tr><td>production_instruction_errors_history</td><td>id</td><td>记录编号</td><td>INT</td><td>用于本表内定位。当前表重写时编号可能变化。</td></tr>
+<tr><td>production_instruction_errors_history</td><td>archive_time</td><td>归档时间</td><td>VARCHAR(32)</td><td>保存到历史表的时间，可能晚于记录或报错时间。</td></tr>
+<tr><td>production_instruction_errors_history</td><td>seq_no</td><td>报错关联序号</td><td>INT</td><td>结合报错时间和原文核对关联行，序号可能重复。</td></tr>
+<tr><td>production_instruction_errors_history</td><td>error_time</td><td>报错时间</td><td>VARCHAR(32)</td><td>按此时间核对报错日期及日志。</td></tr>
+<tr><td>production_instruction_errors_history</td><td>error_message</td><td>报错信息</td><td>TEXT</td><td>记录报错原文，可能含双方车型、映射号或人工操作。</td></tr>
+<tr><td>statistics_info</td><td>id</td><td>记录编号</td><td>INT</td><td>用于本表内定位。当前表重写时编号可能变化。</td></tr>
+<tr><td>statistics_info</td><td>stat_type</td><td>便次项目</td><td>VARCHAR(50)</td><td>对照“便次字段”页。actual_count 为四节实际合计，total_count 为兼容字段。</td></tr>
+<tr><td>statistics_info</td><td>count_value</td><td>便次值</td><td>INT</td><td>与 stat_type 配对读取。各项目不能全部相加。</td></tr>
+<tr><td>statistics_info</td><td>update_time</td><td>更新时间</td><td>VARCHAR(255)</td><td>当前记录最后更新时间，不能代替动作发生时间。</td></tr>
+<tr><td>shift_records</td><td>id</td><td>记录编号</td><td>INT</td><td>用于本表内定位。当前表重写时编号可能变化。</td></tr>
+<tr><td>shift_records</td><td>shift_type</td><td>班次</td><td>VARCHAR(20)</td><td>白班或夜班。跨日时需同时核对班次日期。</td></tr>
+<tr><td>shift_records</td><td>actual_count</td><td>换班时的实际便次</td><td>INT</td><td>第一至第四节实际便次之和，吃饭和加班另计。</td></tr>
+<tr><td>shift_records</td><td>shift_date</td><td>班次记录日期</td><td>DATE</td><td>夜班日期需与保存时间核对。07:15 保存夜班时程序回记前一天。</td></tr>
+<tr><td>shift_records</td><td>shift_time</td><td>换班保存时刻</td><td>TIME</td><td>与 create_time 一起确认何时保存。</td></tr>
+<tr><td>shift_records</td><td>create_time</td><td>创建时间</td><td>DATETIME</td><td>按此字段倒序查看最近的交班记录。</td></tr>
+<tr><td>actual_statistics_time_config</td><td>shift_type</td><td>班次</td><td>VARCHAR(20)</td><td>白班或夜班。跨日时需同时核对班次日期。</td></tr>
+<tr><td>actual_statistics_time_config</td><td>slot_index</td><td>便次时段序号</td><td>INT</td><td>0 至 5 对应第一节、第二节、吃饭、第三节、第四节、加班。</td></tr>
+<tr><td>actual_statistics_time_config</td><td>start_time</td><td>开始时间</td><td>VARCHAR(8)</td><td>包含开始时刻。</td></tr>
+<tr><td>actual_statistics_time_config</td><td>end_time</td><td>结束时间</td><td>VARCHAR(8)</td><td>不包含结束时刻。跨午夜时结束时间在次日。</td></tr>
+<tr><td>shift_config</td><td>id</td><td>记录编号</td><td>INT</td><td>用于本表内定位。当前表重写时编号可能变化。</td></tr>
+<tr><td>shift_config</td><td>shift_type</td><td>班次</td><td>VARCHAR(20)</td><td>白班或夜班。跨日时需同时核对班次日期。</td></tr>
+<tr><td>shift_config</td><td>start_time</td><td>开始时间</td><td>TIME</td><td>包含开始时刻。</td></tr>
+<tr><td>shift_config</td><td>end_time</td><td>结束时间</td><td>TIME</td><td>不包含结束时刻。跨午夜时结束时间在次日。</td></tr>
+<tr><td>shift_config</td><td>update_time</td><td>更新时间</td><td>VARCHAR(255)</td><td>当前记录最后更新时间，不能代替动作发生时间。</td></tr>
+<tr><td>connection_configs</td><td>id</td><td>记录编号</td><td>INT</td><td>用于本表内定位。当前表重写时编号可能变化。</td></tr>
+<tr><td>connection_configs</td><td>config_type</td><td>配置项</td><td>VARCHAR(50)</td><td>area_name_0 至 area_name_3 依次对应左上、中上、左下、中下。</td></tr>
+<tr><td>connection_configs</td><td>ip_address</td><td>区域标题或地址</td><td>VARCHAR(50)</td><td>仅当配置项为 area_name_0 至 area_name_3 时读取为标题。</td></tr>
+<tr><td>connection_configs</td><td>port</td><td>端口或开关</td><td>INT</td><td>含义随配置项而变。核对区域名称时无需此字段。</td></tr>
+<tr><td>connection_configs</td><td>update_time</td><td>更新时间</td><td>VARCHAR(255)</td><td>当前记录最后更新时间，不能代替动作发生时间。</td></tr>
+</tbody></table>
+</details>
+<details><summary>查询索引　（19 项）</summary>
+<input aria-label="筛选查询索引" type="search" placeholder="输入表名或关键词筛选">
+<table class="compact" id="sheet2"><thead><tr><th>编号</th><th>查询用途</th><th>执行提示</th><th>只读 SQL（示例值需替换）</th></tr></thead>
+<tbody>
+<tr><td>Q0</td><td>目标库</td><td>空值或库名不符时先停止，向管理员确认连接。</td><td>SELECT DATABASE() AS selected_db;</td></tr>
+<tr><td>Q1</td><td>搬运明细</td><td>需要限定滑槽时，在 ORDER BY 前另起一行加 AND slot_no = 2103</td><td>SELECT id, `time`, slot_no, status, model_code, model_name, `count`
+FROM data_records
+WHERE `time` &gt;= '2026-11-03 00:00:00'
+  AND `time` &lt;  '2026-11-03 00:10:00'
+ORDER BY `time` DESC, id DESC LIMIT 100;</td></tr>
+<tr><td>Q2</td><td>按车型与动作计托</td><td>与车型汇总核对时要选同一状态和时段。件数另算。</td><td>SELECT status, model_name, COUNT(*) AS trays
+FROM data_records
+WHERE `time` &gt;= '2026-11-03 00:00:00'
+  AND `time` &lt;  '2026-11-03 00:10:00'
+  AND status IN ('实托盘搬出', '空托盘搬入')
+  AND TRIM(model_name) &lt;&gt; ''
+GROUP BY status, model_name
+ORDER BY status, model_name LIMIT 100;</td></tr>
+<tr><td>Q3</td><td>报错</td><td>当前与历史分开标识，同序号可能被复用，请按时间和内容对照。</td><td>SELECT '当前' AS origin, error_time, seq_no, error_message
+FROM production_instruction_errors
+WHERE error_time &gt;= '2026-11-03 00:00:00' AND error_time &lt; '2026-11-03 00:10:00'
+UNION ALL
+SELECT '历史', error_time, seq_no, error_message
+FROM production_instruction_errors_history
+WHERE error_time &gt;= '2026-11-03 00:00:00' AND error_time &lt; '2026-11-03 00:10:00'
+ORDER BY error_time DESC, seq_no LIMIT 100;</td></tr>
+<tr><td>Q4</td><td>当前生产指示</td><td>screen_no 对应下方工作区序号。历史见 Q13。</td><td>SELECT seq_no, seq_no - 7 AS screen_no, record_time, production_line,
+       vehicle1, vehicle2, vehicle3, confirmed
+FROM production_instruction_server
+WHERE seq_no &gt;= 8
+  AND (vehicle1 &lt;&gt; '' OR vehicle2 &lt;&gt; '' OR vehicle3 &lt;&gt; '')
+ORDER BY seq_no LIMIT 100;</td></tr>
+<tr><td>Q5</td><td>当前异常和暂存的 PLC 报文</td><td>receive_time 是保存队列时写入的时间。收包时间查日志。</td><td>SELECT receive_time, report_status, is_current_exception, vehicle1, vehicle2, vehicle3
+FROM production_instruction_plc_pending_reports
+ORDER BY is_current_exception DESC, id ASC LIMIT 50;</td></tr>
+<tr><td>Q6</td><td>历史车型对比</td><td>1 待对比，2 成功，3 失败，4 人工确认通过。记录时间为空时采用归档时间。</td><td>SELECT COALESCE(NULLIF(record_time, ''), archive_time) AS event_time,
+       archive_time, seq_no, mapped_seq, production_line, compare_status,
+       vehicle1, vehicle2, vehicle3, input_source
+FROM production_instruction_plc_history
+WHERE COALESCE(NULLIF(record_time, ''), archive_time) &gt;= '2026-11-03 00:00:00'
+  AND COALESCE(NULLIF(record_time, ''), archive_time) &lt;  '2026-11-03 00:10:00'
+ORDER BY event_time DESC, id DESC LIMIT 100;</td></tr>
+<tr><td>Q7</td><td>当前计划基准</td><td>按车型和产线一起核对。不能凭当前值还原过去每次托数变化。</td><td>SELECT production_line, vehicle_code, vehicle_part_name, plan_qty, update_time
+FROM assembly_plan_counters
+ORDER BY update_time DESC, plan_key LIMIT 50;</td></tr>
+<tr><td>Q8</td><td>人工修正</td><td>请替换为班次开始日期与班次名称，跨零点的夜班沿用开始日。</td><td>SELECT shift_key, model_name, status, count_value, update_time
+FROM project_group_manual_counts
+WHERE shift_key = '2026-11-02_夜班'
+ORDER BY update_time DESC, model_name LIMIT 100;</td></tr>
+<tr><td>Q9</td><td>车型绑定</td><td>将示例 123 换成日志 DEC 后的十进制车型代码。</td><td>SELECT id, assembly_number, model_code, model_name, `count` AS parts_per_tray, current_pallet_count
+FROM model_bindings
+WHERE model_code = '123'
+ORDER BY id LIMIT 20;</td></tr>
+<tr><td>Q10</td><td>车型对比工作区</td><td>工作区第 1 行对应 seq_no = 8。mapped_seq 是生产指示界面序号。</td><td>SELECT seq_no, seq_no - 7 AS screen_no, mapped_seq, production_line,
+       vehicle1, vehicle2, vehicle3, compare_status, pending_compare, input_source, record_time
+FROM production_instruction_plc
+WHERE seq_no &gt;= 8
+  AND (vehicle1 &lt;&gt; '' OR vehicle2 &lt;&gt; '' OR vehicle3 &lt;&gt; '')
+ORDER BY seq_no LIMIT 100;</td></tr>
+<tr><td>Q11</td><td>生产指示对比页上方两区</td><td>保留空白行方便对照画面。实际搬运时间查 Q1。</td><td>SELECT '实托盘搬出' AS area_name, seq_no, vehicle1, vehicle2, vehicle3
+FROM production_instruction_server WHERE seq_no BETWEEN 1 AND 7
+UNION ALL
+SELECT '空托盘返回', seq_no, vehicle1, vehicle2, vehicle3
+FROM production_instruction_plc WHERE seq_no BETWEEN 1 AND 7
+ORDER BY area_name, seq_no LIMIT 14;</td></tr>
+<tr><td>Q12</td><td>实时记录</td><td>程序按当前班次清理，只查仍保留的批次。一行可有多个车型。</td><td>SELECT record_time, vehicle_names, shift_type
+FROM production_instruction_realtime
+ORDER BY id DESC LIMIT 100;</td></tr>
+<tr><td>Q13</td><td>生产指示历史</td><td>按记录时间查，与界面按日期查看的字段一致。</td><td>SELECT id, record_time, archive_time, seq_no, production_line, vehicle1, vehicle2, vehicle3, confirmed
+FROM production_instruction_server_history
+WHERE record_time &gt;= '2026-11-03 00:00:00' AND record_time &lt; '2026-11-03 00:10:00'
+ORDER BY record_time DESC, id DESC LIMIT 100;</td></tr>
+<tr><td>Q14</td><td>当前便次</td><td>按对照表中的 stat_type 区分计划与实际，不要把汇总行重复相加。</td><td>SELECT stat_type, count_value, update_time
+FROM statistics_info ORDER BY stat_type LIMIT 50;</td></tr>
+<tr><td>Q15</td><td>换班保存的实际便次</td><td>按保存时间查最近的记录，同时核对 shift_date。</td><td>SELECT shift_type, shift_date, shift_time, actual_count, create_time
+FROM shift_records ORDER BY create_time DESC, id DESC LIMIT 20;</td></tr>
+<tr><td>Q16</td><td>班次起止</td><td>若结束早于开始，结束时刻在次日。</td><td>SELECT shift_type, start_time, end_time, update_time
+FROM shift_config ORDER BY shift_type LIMIT 10;</td></tr>
+<tr><td>Q17</td><td>实际便次的分段时间</td><td>slot_index 按 0 至 5 排列。</td><td>SELECT shift_type, slot_index, start_time, end_time
+FROM actual_statistics_time_config ORDER BY shift_type, slot_index LIMIT 12;</td></tr>
+<tr><td>Q18</td><td>区域自定义名称</td><td>仅选出四个名称配置，现场名称以界面为准。</td><td>SELECT config_type, ip_address AS area_title
+FROM connection_configs
+WHERE config_type IN ('area_name_0', 'area_name_1', 'area_name_2', 'area_name_3')
+ORDER BY config_type LIMIT 4;</td></tr>
+</tbody></table>
+</details>
+<details><summary>便次字段　（6 项）</summary>
+<input aria-label="筛选便次字段" type="search" placeholder="输入表名或关键词筛选">
+<table class="compact" id="sheet3"><thead><tr><th>界面行</th><th>slot_index</th><th>计划 stat_type</th><th>实际 stat_type</th></tr></thead>
+<tbody>
+<tr><td>第一节便次</td><td>0</td><td>planned_count</td><td>section1_actual</td></tr>
+<tr><td>第二节便次</td><td>1</td><td>planned_section2</td><td>section2_actual</td></tr>
+<tr><td>吃饭时间</td><td>2</td><td>planned_meal</td><td>meal_actual</td></tr>
+<tr><td>第三节便次</td><td>3</td><td>delayed_count</td><td>section3_actual</td></tr>
+<tr><td>第四节便次</td><td>4</td><td>section4_count</td><td>section4_actual</td></tr>
+<tr><td>加班时间</td><td>5</td><td>planned_overtime</td><td>overtime_actual</td></tr>
+</tbody></table>
+</details>
+<details><summary>其他表　（7 项）</summary>
+<input aria-label="筛选其他表" type="search" placeholder="输入表名或关键词筛选">
+<table class="compact" id="sheet4"><thead><tr><th>MySQL 表名</th><th>历史用途或管理用途</th><th>日常查询建议</th></tr></thead>
+<tbody>
+<tr><td>visualization_records</td><td>实托盘可视化旧表</td><td>旧路线页面已移除。搬运动作查 Q1。</td></tr>
+<tr><td>empty_tray_visualization_records</td><td>空托盘可视化旧表</td><td>当前空托盘返回区域查 Q11。</td></tr>
+<tr><td>exception_records</td><td>旧路线异常</td><td>生产指示对比报错查 Q3。</td></tr>
+<tr><td>assembly_indicator_records</td><td>总成指示计划与实际</td><td>总成指示入口已隐藏。生产指示工作区查 Q4。</td></tr>
+<tr><td>assembly_indicator_config</td><td>总成指示参数</td><td>当前车型绑定及每托数量查 Q9。</td></tr>
+<tr><td>assembly_indicator_history</td><td>总成指示历史</td><td>生产指示历史查 Q13，车型对比历史查 Q6。</td></tr>
+<tr><td>system_password</td><td>系统权限设置</td><td>仅限管理员维护，客户业务查询跳过此表。</td></tr>
+</tbody></table>
+</details>
+<script>
+for (const box of document.querySelectorAll('details input')) {
+  box.addEventListener('input', () => {
+    const q = box.value.trim().toLowerCase()
+    for (const tr of box.parentNode.querySelectorAll('tbody tr')) {
+      tr.hidden = !tr.textContent.toLowerCase().includes(q)
+    }
+  })
+}
+</script>
+</body>
+</html>
