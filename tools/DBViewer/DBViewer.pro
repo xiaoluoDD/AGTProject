@@ -1,0 +1,10 @@
+QT += widgets sql
+CONFIG += c++17 release
+CONFIG -= debug
+TARGET = DBViewer
+VERSION = 1.0.0
+QMAKE_TARGET_PRODUCT = DBViewer
+QMAKE_TARGET_DESCRIPTION = MySQL Read-only Viewer
+RC_ICONS = viewer.ico
+SOURCES += main.cpp viewer.cpp database.cpp
+HEADERS += viewer.h database.h

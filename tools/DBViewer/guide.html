@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>数据库查看助手 · 使用说明</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#19354b;background:#eff4f7;font:16px/1.72 "Microsoft YaHei",sans-serif}
+main{background:white;margin:24px auto;max-width:930px;border-radius:14px;overflow:hidden}
+header{padding:34px 6%;background:#12344c;color:#fff}small{font-weight:bold;color:#70dfc7;letter-spacing:2px}
+h1,h2,p{margin:0}h1{font-size:32px;margin:6px 0}h2{font-size:21px;margin-bottom:12px}
+section{margin:25px 6%;padding-bottom:20px;border-bottom:1px solid #dce7ed}
+b,a{color:#006f63}aside{margin-top:12px;background:#e6f6f2;padding:14px 20px;border-radius:7px}
+td,th{text-align:left;vertical-align:top;padding:9px;border-bottom:1px solid #dee7ee}
+td:first-child{width:24%;font-weight:bold}table{border-collapse:collapse;width:100%}th{background:#e8f0f6}
+code{font:15px Consolas,monospace;background:#edf3f6;padding:2px 4px}li{margin:.4em 0}ol,ul{padding-left:1.4em}
+footer{padding:0 6% 25px;font-size:13px;color:#536e80}
+@media print{body{font-size:10pt;background:white}main{margin:0}section{margin:12px 4%}header,small{color:#12344c;background:white}tr,li,aside{break-inside:avoid}}
+</style></head><body><main>
+<header><small>DBVIEWER　 /　 1.0.0　 /　 WINDOWS x64</small><h1>数据库查看助手</h1>
+<p>连接 MySQL，按时间和字段查记录，导出 CSV。无需安装 Qt 或 MySQL 服务端。</p></header>
+<section><h2>01　解压与首次演练</h2>
+<p>适用环境为 Windows 10 / 11 64 位。将 ZIP <b>全部解压</b>到本机，打开 DBViewer 文件夹，双击 <b>DBViewer.exe</b>。请保留旁边的 DLL、qt.conf 和子目录。</p>
+<aside><b>无需账号的练习</b>　选择「进入离线演示」→「搬运明细」。在「字段」选择「滑槽号」，选「等于」，输入 <code>2103</code> 后点「查询」。240 条模拟记录中应查到 40 条。再选「搬运记录时间」，将当天时间设为 10:00:00 至 10:59:59，点「查询」应有 10 条。点「导出 CSV」核对，最后点「断开并返回」。演示数据保存在内存中，与现场无关。</aside>
+</section>
+<section><h2>02　连接现场数据库</h2>
+<p>向管理员领取已授权的查询账号，仅授予所需业务表的 SELECT 权限。请勿使用管理员或生产程序的写入账号。</p>
+<table><tr><th>填写项</th><th>从哪里获取</th></tr>
+<tr><td>服务器、端口</td><td>在 AGT「系统设置」的「数据库配置」中核对。默认端口为 3306。只有数据库在这台电脑上时才填 127.0.0.1。换电脑后，填写管理员提供的服务器地址。</td></tr>
+<tr><td>数据库</td><td>AGT 默认值为 <code>agt_database</code>。其他项目可清空此项，连接后通过左上角下拉框选择有权限的业务库。</td></tr>
+<tr><td>用户名、密码</td><td>输入个人只读账号及密码。连接成功后本机当前 Windows 用户会保存最近 20 个连接档案，不保存密码。可在登录页选择档案后点「移除档案」。</td></tr>
+<tr><td>加密</td><td>默认要求 TLS 加密，不验证服务器证书身份。仅连接已确认的受信内网或 VPN。取消勾选后将优先使用 TLS，服务器不支持时可能明文传输，仅在现场管理员确认允许后使用。</td></tr></table>
+<p>点「连接数据库」。进入后核对顶部账号、服务器及左上角库名。只显示有权访问的业务基础表，系统库和视图不显示。操作完成后断开连接。</p>
+</section>
+<section><h2>03　查询、核对与导出</h2>
+<ol><li>搜索表名并点选。AGT 默认库会启用「AGT 中文对照」。其他同结构的库可以手动勾选。切换对照时会重置筛选。悬停表头查看字段类型与说明。</li>
+<li>按字段选择「包含」「等于」或「为空值」。输入框留空表示不按值筛选。「为空值」查 SQL NULL，和空字符串有区别。</li>
+<li>需要限定时段时，把「不限时间」改为相应字段。可选日期、日期时间或文本字段。仅对按 <code>yyyy-MM-dd HH:mm:ss</code> 排列的文本时间使用时间筛选。起止秒均包含，DATE 字段按整日查询。按数据库显示时间填写，不做时区换算。</li>
+<li>点「查询」，以表格上方的「当前范围」为准。两种条件同时生效。「刷新」重查已应用条件，「重置」清除条件。单击表头排序，双击单元格查看详情。每页可选 100、500、1000 条。数据持续变动或表没有主键时，跨页可能重复或遗漏。</li>
+<li>「导出 CSV」重新查询全部已应用条件下的匹配记录，有主键时最多 5 万行，无主键时最多 1000 行。超限请分时段导出。CSV 为 UTF-8，Excel 导入时请把长编号和含前导零的列设成文本。为避免公式执行，部分特殊开头的文本会加英文单引号。空值写作 NULL，二进制仅显示和导出占位符。遇到超过 4096 个字符的单元格会停止本次查询或导出。</li></ol>
+<aside><b>AGT 排查示例</b>　客户反映滑槽动作缺失时，先核对现场时间和实际滑槽号。PLC 托盘 4 对应滑槽 2103。检查「搬运明细」里的动作、件数和来源，再按同一时段查看「当前报错」及「历史报错」。空托盘记录为 0 件可以是正常情况。<br><a href="resources/agt-database-guide.html">打开 AGT 表和字段对照手册</a>，可展开字段字典。手册中的 SQL 供有授权的管理员参考，查看助手无需输入 SQL。</aside></section>
+<section><h2>04　常见问题</h2>
+<table><tr><th>现象</th><th>处理方法</th></tr>
+<tr><td>无法启动、缺少 DLL</td><td>确认是 64 位 Windows，完整重新解压原始压缩包。请勿从其他网站单独下载 DLL。如遇组织安全策略拦截，请交给 IT 核验。</td></tr>
+<tr><td>连接失败</td><td>核对地址、端口和 VPN。请管理员检查 MySQL 服务、网络访问范围、防火墙和 TLS 配置。不要把数据库端口开放到公网。</td></tr>
+<tr><td>登录被拒绝、缺少表</td><td>核对库名和账号，请管理员检查来源电脑授权、认证方式和目标表的 SELECT 权限。不要把密码发到群里。</td></tr>
+<tr><td>无数据或超时</td><td>检查库、表、时间字段、日期和筛选值。先重置并缩短时段。单次查询超时后可断开再连接。仍异常时提供时间、表名、脱敏截图和错误提示。</td></tr></table>
+<p>查询和导出均可能包含敏感信息，请在授权范围内保管和传递。导出结果仅供核对，不作为数据库备份。</p></section>
+<footer>运行组件包括 Qt 6.7.3、MySQL Client、OpenSSL、MinGW 和 Microsoft Visual C++ 运行库。组件许可与说明见 resources/licenses。AGT 中文名称和说明可由维护人员在 resources/agt.json 中修改，重启后生效。</footer>
+</main></body></html>
