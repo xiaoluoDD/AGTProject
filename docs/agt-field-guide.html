@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AGT 滑槽记录表 · 日志与数据库排查手册</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#162f46;--teal:#006c68;--pale:#e7f5f2;--line:#cbdbe1;--muted:#476376;--amber:#874512}
+body{margin:0;background:#e5edef;color:var(--ink);font:11pt/1.58 "Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+article{background:white;width:210mm;min-height:296.8mm;margin:7mm auto;padding:12mm 15mm 17mm;position:relative;box-shadow:0 3px 20px #18334818}
+header,footer{display:flex;align-items:center;justify-content:space-between;letter-spacing:.5px;font-size:9pt;color:var(--muted)}
+header{padding-bottom:3mm;border-bottom:2px solid var(--ink)}
+header strong{font-size:10.5pt;color:var(--ink)}
+header b{padding-right:3mm;margin-right:3mm;font:900 15pt Arial;color:var(--teal);border-right:1px solid var(--line)}
+footer{position:absolute;bottom:8mm;left:15mm;right:15mm;padding-top:2.2mm;border-top:1px solid var(--line)}
+footer b{color:var(--teal);font:700 10pt Arial}
+h1,h2,p{margin:0}
+h1{font-size:23pt;line-height:1.3;margin:5mm 0 2mm;letter-spacing:.4px}
+h2{font-size:13.5pt;margin:5mm 0 2mm;line-height:1.4}
+h2 span{color:var(--teal);font:700 12pt Arial;padding-right:2.5mm}
+p+p{margin-top:1.5mm}
+.lead{color:var(--muted);font-size:11pt;line-height:1.65;margin-bottom:4mm}
+a{color:var(--teal);font-weight:bold;text-decoration:none;white-space:nowrap}
+strong{color:var(--teal)}
+table{border-collapse:collapse;width:100%;text-align:left;font-size:10.4pt;line-height:1.55;font-variant-numeric:tabular-nums}
+td,th{padding:2.2mm 2.8mm;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:var(--ink);color:white;font-weight:500}
+tr:nth-child(odd) td{background:#f2f7f9}
+td:first-child{font-weight:bold}
+.small,.small td,.small th{font-size:9.65pt;line-height:1.5}
+.small td,.small th{padding:1.8mm 2.2mm}
+.note,.alert{background:var(--pale);border-left:1.2mm solid var(--teal);padding:3mm 4mm;margin-top:4mm;font-size:10.5pt}
+.alert{color:#633610;background:#fff3df;border-color:#c27718}
+.alert strong{color:var(--amber)}
+code,pre,time{font:10.5pt/1.55 Consolas,"Microsoft YaHei",monospace}
+code{background:#eaf0f4;border-radius:3px;padding:0 .8mm;color:#123c5c}
+pre{background:#122f46;color:#f3faff;padding:3mm 4mm;margin:2.5mm 0;line-height:1.5;white-space:pre-wrap}
+pre b{color:#88e2cf;font-weight:normal}
+.steps{list-style:none;padding:0;margin:0;counter-reset:n}
+.steps li{position:relative;padding:0 0 2.4mm 9mm;counter-increment:n}
+.steps li:last-child{padding-bottom:0}
+.steps li:before{content:counter(n);position:absolute;top:.5mm;left:0;width:5.8mm;height:5.8mm;border-radius:50%;text-align:center;background:var(--teal);color:white;font:bold 10pt/5.8mm Arial}
+.strip{display:flex;align-items:center;gap:2.5mm;padding:3mm 3.5mm;background:#edf3f6;font-size:10pt}
+.strip i{font-style:normal;color:var(--muted)}
+.strip b{font-weight:500;background:white;padding:1mm 2mm;border:1px solid var(--line);border-radius:3px}
+.strip .sel{background:var(--teal);color:white;border-color:var(--teal)}
+.caption{color:var(--muted);font-size:9.5pt;margin-top:1.5mm}
+.flow{display:flex;align-items:center;justify-content:space-between;padding:3.3mm 4mm;background:var(--ink);color:#97dbd5;font-weight:bold;font-size:12pt}
+.flow b{color:white;font-size:11pt}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:4mm}
+.grid p{font-size:10.2pt}
+.grid h2{font-size:12.5pt}
+.fill{border-bottom:1px solid #9aacb6;padding:2.3mm 0;color:var(--muted);font-size:10pt}
+#p3 h2,#p5 h2{margin-top:3.5mm}#p3 .note,#p5 .note{margin-top:3mm;padding:2.5mm 3mm}#reveal{position:absolute;opacity:0}
+label{display:inline-block;background:var(--teal);color:white;padding:1.6mm 4mm;border-radius:4px;cursor:pointer;font-size:10pt;margin-top:3mm}
+#reveal:focus-visible+label{outline:3px solid #d48a25}
+#reveal:not(:checked)~.answer{display:none}
+@media screen and (max-width:800px){
+article{width:100%;padding:5vw 4vw 18mm;min-height:0;margin:4mm 0}
+footer{left:4vw;right:4vw;font-size:8pt}
+.grid{grid-template-columns:1fr}.strip,.flow{flex-wrap:wrap;gap:1.5mm}
+td,th,code,pre{overflow-wrap:anywhere}
+td,th,.small td,.small th{padding:1.5mm 1mm;font-size:9pt}
+h1{font-size:19pt}header{font-size:8pt}header strong{font-size:9pt}
+}
+@page{size:A4;margin:0}
+@media print{
+body{background:white;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+article{margin:0;box-shadow:none;break-after:page}
+article:last-child{break-after:auto}
+#reveal,label{display:none}
+#reveal:not(:checked)~.answer{display:block}
+}
+</style>
+</head>
+<body>
+<article id="p1">
+<header><strong><b>AGT</b>滑槽记录表　/　客户端</strong><span>现场操作员　 /　 故障速查</span></header>
+<main>
+<h1>日志与数据库排查手册</h1>
+<p class="lead">遇到数据停更，先记下故障电脑上的时间和滑槽号。沿着同一次搬运动作往下查，找出最后能确认的一步，再把缺少的证据交给对应人员。</p>
+<div class="flow"><b>记录现场</b>→<b>看连接状态</b>→<b>查收发日志</b>→<b>核对记录</b>→<b>反馈结果</b></div>
+<h2><span>01</span>先保留这三项信息</h2>
+<ol class="steps">
+<li><b>时间与位置。</b>写下日期、时分秒、电脑或工位编号、产线、班次、滑槽号及车型。跨零点要记下两个日期。</li>
+<li><b>预期与实际。</b>例如“00:04，2103 应有一次空托盘搬入，数据表格没找到”。同时记下其他滑槽是否正常、上一次正常时间。</li>
+<li><b>状态与提示。</b>截取主界面右下角的 PLC、服务端状态和弹窗原文。打开顶部「测试」，截取最近连接事件和相关 PLC 收发记录。</li>
+</ol>
+<h2><span>02</span>从现场现象找到对应入口</h2>
+<table>
+<thead><tr><th style="width:25%">现场现象</th><th style="width:34%">先打开这里</th><th>下一步核对</th></tr></thead>
+<tbody>
+<tr><td>频繁掉线或超时</td><td>测试 → 最近连接事件</td><td>对照断开、恢复和下一次业务应答。<a href="#p2">第 2 页</a></td></tr>
+<tr><td>搬运后少一条</td><td>测试 → PLC收发日志</td><td>查长度、头部、应答，再按日期和滑槽查明细。<a href="#p3">第 3 页</a>、<a href="#p4">第 4 页</a></td></tr>
+<tr><td>生产指示不增加</td><td>生产指示对比 → 数据记录</td><td>查计划有无增量、是否回滚。<a href="#p4">第 4 页</a></td></tr>
+<tr><td>车型行变红、暂停</td><td>生产指示对比 → 报错记录</td><td>拍下序号、映射和两组三车型。<a href="#p4">第 4 页</a></td></tr>
+<tr><td>班次数字对不上</td><td>数据表格 → 车型汇总</td><td>统一时段、动作和单位，双击看明细。<a href="#p3">第 3 页</a></td></tr>
+<tr><td>数据库报错</td><td>记录弹窗和最后正常时间</td><td>请授权维护人员核对连接和写入。<a href="#p5">第 5 页</a></td></tr>
+</tbody></table>
+<div class="alert"><strong>影响生产、出现错配或连续写入失败时，立即按现场流程通知班长和维护人员。</strong> 保留当前画面。排查期间不要清空、删除、重置统计、修改配置、手动发报文或反复重启。</div>
+<p class="caption">本手册适用于 AGT 滑槽记录表 Windows 客户端。区域名称可由现场设置。界面与本册不符时，附上版本和截图。操作员可直接使用第 1–4 页和<a href="#p6">第 6 页反馈表</a>，无需数据库账号。</p>
+</main>
+<footer><a href="#p1">AGT　/　现场排查速查表</a><span>日志与数据库　·　2026.12</span><b>01 / 06</b></footer>
+</article>
+<article id="p2">
+<header><strong><b>AGT</b>滑槽记录表　/　客户端</strong><span>现场操作员　 /　 日志</span></header>
+<main>
+<h1>从一条报错查到恢复时间</h1>
+<p class="lead">先看「测试」窗口里刚发生的事，再用当天的日志文件还原前后顺序。连接成功之后，还要找到应答和业务处理记录。</p>
+<div class="strip"><b>系统设置</b><b>数据表格</b><i>…</i><b>生产指示对比</b><b>车型绑定</b><b class="sel">测试</b><i>顶部入口示意</i></div>
+<div class="grid">
+<div><h2>「测试」看两类记录</h2><p>上半部是<strong>服务端</strong>今日断联、超时、累计离线和最近事件。断联数每日清零，手动断开不计。下半部是 <strong>PLC</strong> 原始数据和应答。及时截取对应时间段，查看后点「关闭」。</p></div>
+<div><h2>「系统设置」看通信日志</h2><p>有权限时进入「系统设置」→「通信日志」，记录红字及其前后消息。窗口只留最近约 2,000 行，测试窗口也会滚动覆盖。遇到密码提示可直接查文件或联系授权人员。</p></div>
+</div>
+<h2><span>01</span>在 Windows 找到故障当天的文件</h2>
+<ol class="steps">
+<li>右键客户端快捷方式，选「打开文件所在的位置」。确认目录内有 <code>AGTProject.exe</code>，进入同级 <code>log</code> 文件夹，找 <code>agt_client_年-月-日.log</code>。</li>
+<li>把当天文件复制到排查目录，用记事本打开副本。若程序无法创建日志目录，在资源管理器地址栏输入 <code>%TEMP%\agt_logs</code> 查找。仍没有时记录目录和文件修改时间，交维护人员核实。</li>
+<li>按 <b>Ctrl + F</b> 搜索如 <code>00:04:</code> 或 <code>服务端连接已断开</code>，查看前后各 5 分钟。跨零点查两份。以行首方括号中的本机时间为准，消息内可能另有计划时间。</li>
+</ol>
+<p class="caption">[DEBUG] 调试明细　[INFO] 运行事件　[WARN] 警告　[ERROR] 错误　[FATAL] 致命错误。断开也可能记为 INFO。</p><h2><span>02</span>示例　一次断开后，业务何时恢复？</h2>
+<p class="caption">取自 agt_client_2026-11-03.log，保留时间和关键词，省略地址、车型及其他业务内容。</p>
+<pre>00:03:57.133  [WARN]   服务端心跳超时，第1次重发
+00:04:03.137  [INFO]   服务端连接已断开
+00:04:06.149  [INFO]   服务端连接成功！   <b>同一时刻有两行</b>
+00:04:06.189  [DEBUG]  收到服务端心跳pong应答
+00:04:36.912  [INFO]   assembly_plan … 托数增加并写入生产指示
+00:05:36.229  [INFO]   assembly_plan … 无托数增加，未写入生产指示</pre>
+<p class="small"><strong>可以确认</strong>　从断开到重新连上约 3 秒。两行成功日志对应一次连接。随后收到心跳应答，00:04:36 已有计划写入。下一包没有增量。仅凭这段日志无法确定谁先断开，也无法确认每一托都已入库。</p>
+<div class="note"><strong>尽早留存。</strong> 程序启动时会清理最后修改时间早于 7 天前的客户端日志。完整 PLC 原始数据要另存测试窗口截图，不能只留当天文件。</div>
+</main>
+<footer><a href="#p1">AGT　/　现场排查速查表</a><span>日志与数据库　·　2026.12</span><b>02 / 06</b></footer>
+</article>
+<article id="p3">
+<header><strong><b>AGT</b>滑槽记录表　/　客户端</strong><span>现场操作员　 /　 软件内查询</span></header>
+<main>
+<h1>不用登录数据库，也能核对记录</h1>
+<p class="lead">在「数据表格」查搬运动作，在「生产指示对比」查计划与对比结果。</p>
+<h2><span>01</span>按日期、滑槽和动作找一条搬运记录</h2>
+<ol class="steps">
+<li>点顶部「数据表格」，先看哪些表头带有 <b>[筛选]</b>。逐个点击无关条件，选「（清除筛选）」或把输入框留空后确定。<strong>不要点「清空表格」。</strong></li>
+<li>点「时间」表头，输入日期，例如 <code>2026-11-03</code>，再点「滑槽号」选 2103、点「送入送出状态」选「空托盘搬入」。时间列按天筛选，再逐行核对时分秒。</li>
+</ol>
+<table class="small" style="margin-top:3mm"><thead><tr><th>滑槽号 [筛选]</th><th>送入送出状态 [筛选]</th><th>车型代码</th><th>车型名称</th><th>数量（件）</th><th>时间 [筛选]</th></tr></thead>
+<tbody><tr><td>2103</td><td>空托盘搬入</td><td>123</td><td>示例车型 A</td><td>0</td><td>2026-11-03 00:04:20</td></tr></tbody></table>
+<p class="caption">模拟数据。空托盘明细按 0 件保存，仍可计为 1 托。若筛选框中缺少选项，先放宽其他列条件。</p>
+<div class="note"><strong>需要留存时</strong>　点「数据表格」→「导出数据」→ 选择导出日期 → 确定 → 保存，核对成功提示中的条数。<b>CSV 包含所选自然日的全部搬运记录</b>，不沿用表头筛选。跨日分两次导出，分享前仅保留必要行并脱敏。</div>
+<h2><span>02</span>把统计数追到明细</h2>
+<p>点「数据表格」→「车型汇总」，选「实托盘搬出」或「空托盘搬入」，设起止时间后点「查询」。<b>双击车型行看每托明细。</b>查询含开始时刻，不含结束时刻。</p>
+<table class="small" style="margin-top:2.5mm">
+<thead><tr><th style="width:30%">对照的数字</th><th>为什么会不同</th></tr></thead>
+<tbody>
+<tr><td>托数与件数</td><td>汇总按该车型的记录条数计托，件数按托数乘当前绑定的每托件数计算。明细显示当时记录的件数，两者可能不同。</td></tr>
+<tr><td>搬运卡片与汇总</td><td>「各车型搬运数据」要核对当前班或上一班、车型绑定和人工修正。跨零点夜班按实际起止时间查，不要只查当天。</td></tr>
+<tr><td>实际便次与托数</td><td>一条 PLC 指令内即使有多个实托盘搬出，实际便次也只加一次。多托可以属于同一便次。</td></tr>
+</tbody></table>
+<h2><span>03</span>查当班计划和历史报错</h2>
+<p>点「生产指示对比」，先看当前工作区和右侧「报错记录」。右下「数据记录」中，「实时记录」只看当班新增指示。「历史记录」查已归档内容，默认显示全部生产指示。</p>
+<div class="strip" style="margin-top:2mm"><i>记录类型</i><b>报错记录</b><i>日期</i><b>指定日期</b><b>2026-11-03</b><b class="sel">查看</b></div>
+<p class="caption">可切换「生产指示」「车型对比」「报错记录」，每次修改后点「查看」。历史为空时返回当前工作区复核，切勿为查询而执行保存清除或删除。</p>
+</main>
+<footer><a href="#p1">AGT　/　现场排查速查表</a><span>日志与数据库　·　2026.12</span><b>03 / 06</b></footer>
+</article>
+<article id="p4">
+<header><strong><b>AGT</b>滑槽记录表　/　客户端</strong><span>现场操作员　 /　 分情况排查</span></header>
+<main>
+<h1>根据最后一条有效记录判断下一步</h1>
+<p class="lead">以下加粗词可以直接在日志文件里搜索。先确认当时确有动作或计划，再比较同一时段的收发、处理结果和数据库明细。</p>
+<h2><span>A</span>PLC 已连接，搬运后却少一条记录</h2>
+<table>
+<thead><tr><th style="width:38%">依次检查</th><th>下一步</th></tr></thead>
+<tbody>
+<tr><td>「测试」里有无<br><strong>接收 PLC 原始数据</strong></td><td>若动作发生时没有对应接收行，记下其他滑槽是否有数据。请设备人员按相同时间核对 PLC 发送记录。窗口可能已滚动覆盖。</td></tr>
+<tr><td><strong>接收数据长度不正确</strong><br><strong>接收数据头部不匹配</strong></td><td>当前版本要求单次读取正好 78 字节，头为 <code>60 00 4A 00</code>。若一次收到 156 字节，即使测试窗口能拆出两帧显示，业务也会跳过这次读取。保留原始数据。</td></tr>
+<tr><td>看到 <strong>发送 PLC 应答</strong><br><code>E0 00</code></td><td>客户端已尝试应答。继续搜 <b>在5秒内已处理</b>、<b>未在绑定表中找到</b>、<b>未知状态</b>。按托盘号、车型代码和时间核对是否去重或缺少绑定。</td></tr>
+<tr><td><strong>数据已添加到表格</strong><br>却找不到对应记录</td><td>后台可能仍在写入。重新按日期筛选或导出当天 CSV，搜 <b>插入数据记录失败</b>。仍缺少时，由维护人员执行第 5 页 Q1。</td></tr>
+</tbody></table>
+<p class="caption">托盘号 → 滑槽号　 实 1 → 2001　实 2 → 2002　实 3 → 2003　空 4 → 2103　空 5 → 2102　空 6 → 2101</p>
+<h2><span>B</span>服务端显示已连接，生产指示却没有增加</h2>
+<p><b>先搜 <code>assembly_plan</code>。</b> 若没有计划记录，核对「测试」里的断联和通讯超时事件，再请服务端核实下发。心跳超时与连接断开分开统计。当前版本收到有效的心跳、总装计划或零件应答都可结束心跳等待。</p>
+<p><b>再看同车型、同产线的累计托数。</b> 首次收到 10 托只建立基准，再收 10 托没有新增，从 10 到 12 才应追加 2 托。归零或回退会重设基准。若出现<strong>表格空间不足</strong>、<strong>全部回滚</strong>或<strong>无有效记录</strong>，保留整段消息及产线，交维护人员核实。</p>
+<h2><span>C</span>空托盘返回有车型，为什么没有完成对比？</h2>
+<p>现版「空托盘返回」记录 PLC 空托盘搬入，最新在最下方。部分槽位有效就可能显示。触发三车型对比需要同一包三个空托盘位都搬入、都能识别车型。对比会核对车型及重复次数，单纯调换顺序不影响匹配。</p>
+<p>黄色行待对比。若提示<strong>当前已暂停</strong>或<strong>无待对比的黄色行</strong>，查看暂存数量。红行表示对比失败，保存「报错记录」中的两组车型、序号和映射。历史中绿色还可能代表人工确认，需读状态文字。</p>
+<div class="alert"><strong>有当前异常时，「继续对比」会认可并跳过这次异常。</strong> 不要把它当成刷新按钮。由现场负责人核对实物、指示和报文后按授权流程处置。</div>
+</main>
+<footer><a href="#p1">AGT　/　现场排查速查表</a><span>日志与数据库　·　2026.12</span><b>04 / 06</b></footer>
+</article>
+<article id="p5">
+<header><strong><b>AGT</b>滑槽记录表　/　客户端</strong><span>授权维护人员　 /　 MySQL</span></header>
+<main>
+<h1>在 MySQL 中只读核对</h1>
+<p class="lead">只查故障客户端对应的业务库。没有只读账号时，用第 3 页的方法导出，请管理员协查。</p>
+<h2><span>01</span>确认要连接的电脑和数据库</h2>
+<ol class="steps">
+<li>在「系统设置」→「数据库配置」查看<b>主机地址、端口、数据库名</b>，与启动日志「尝试连接MySQL」及后续结果核对。两处不符时先请管理员确认。</li>
+<li>授权人员可在不改参数的前提下点「测试连接」。它只验证临时连接能否打开。检查实际写入要查下方 Q1。不要点「保存配置」，不要复制应用密码。</li>
+<li>打开现场批准的数据库工具，新建 <b>MySQL</b> 连接。填写已核实的主机、端口和专用只读账号，按现场要求连接并选中目标库。主机若写 <code>localhost</code>，指运行 AGT 的电脑。在别的电脑上查询前先向管理员确认地址。</li>
+</ol>
+<h2><span>02</span>在查询窗口逐条执行</h2>
+<p>打开配套 <code>agt-readonly.sql</code>，选中 Q0 执行，结果为空或库名不符就停止。按故障电脑时间修改 Q1 的起止值，选中该语句执行。以下示例查 10 分钟内最新 100 条。</p>
+<pre><b>SELECT</b> id, `time`, slot_no, status, model_code, model_name, `count`
+<b>FROM</b> data_records
+<b>WHERE</b> `time` &gt;= '2026-11-03 00:00:00'
+  <b>AND</b> `time` &lt;  '2026-11-03 00:10:00'
+<b>ORDER BY</b> `time` DESC, id DESC <b>LIMIT</b> 100;</pre>
+<p class="small"><strong>有记录</strong>　核对时间、实际滑槽号、状态、车型及件数，记下 id。界面仍缺行时检查表头筛选和班次。<br><strong>无记录</strong>　复核库名、日期、时间和动作后扩大几分钟。若返回满 100 条，缩短区间或加滑槽条件。查询报错与查到 0 行要分开记录。</p>
+<h2><span>03</span>按现象选用配套查询</h2>
+<table class="small"><thead><tr><th style="width:20%">查询编号</th><th style="width:32%">核对内容</th><th>判读要点</th></tr></thead>
+<tbody>
+<tr><td>Q2、Q8</td><td>各车型托数、班次人工修正</td><td>用同一动作和时段。夜班键取班次开始日期。</td></tr>
+<tr><td>Q3、Q5、Q6</td><td>报错、暂存报文、历史对比</td><td>按时间和车型交叉核对，序号可能重复使用。</td></tr>
+<tr><td>Q4、Q7、Q9</td><td>当前指示、计划基准、车型绑定</td><td>当前值可能已变化。过去的增量要查当时日志。</td></tr>
+</tbody></table>
+<div class="note"><strong>报错分流</strong>　「QMYSQL驱动不可用」交软件维护人员检查客户端部署。「MySQL数据库连接失败」保留错误详情交数据库管理员。「数据库连接已自动恢复」之后仍要核对缺失时段及下一条新记录，不要直接补录或改表。</div>
+</main>
+<footer><a href="#p1">AGT　/　现场排查速查表</a><span>日志与数据库　·　2026.12</span><b>05 / 06</b></footer>
+</article>
+<article id="p6">
+<header><strong><b>AGT</b>滑槽记录表　/　客户端</strong><span>培训练习　 /　 现场交接</span></header>
+<main>
+<h1>用一条记录完成排查和交接</h1>
+<p class="lead">建议用 15 分钟完成练习。使用脱敏日志副本和培训数据，生产现场不需要制造断线、发送测试报文或修改数据库。</p>
+<h2><span>01</span>读日志　·　5 分钟</h2>
+<p>回到<a href="#p2">第 2 页</a>，找出心跳超时、断开、连接成功、恢复应答、计划写入的时间。两行“服务端连接成功”算几次恢复？能否据此判断网络设备故障或所有搬运数据完整？</p>
+<h2><span>02</span>查明细　·　5 分钟</h2>
+<p>设想操作员反馈“空托盘 4 在 00:04 搬入，画面没增加”。在<a href="#p3">第 3 页模拟表格</a>中找出实际滑槽和对应行。数量为 0 能否认定漏记？如果页面只筛了一个滑槽，导出的 CSV 包含哪些记录？</p>
+<h2><span>03</span>说明结论　·　5 分钟</h2>
+<p>假设只看到 <code>E0 00</code> 和“数据已添加到表格”，导出结果里没有这条记录。请说出下一步要查的日志关键词、查询编号和需要谁协助，再填写下方反馈单。</p>
+<input id="reveal" type="checkbox"><label for="reveal">展开或收起参考答案</label>
+<div class="answer note"><strong>参考答案</strong>　① 一次重连，间隔约 3 秒，随后有应答和计划写入。原因和搬运记录完整性仍待核实。② 空 4 对应 2103，00:04:20 的 0 件仍算 1 托，CSV 导出全天。③ 先核对日期、导出是否成功，再搜「插入数据记录失败」和「数据库连接中断」，请维护人员用 Q1 按时间和滑槽核实。</div>
+<h2>现场反馈单 <span style="font-size:9pt;color:var(--muted)">　可打印填写</span></h2>
+<div class="fill">日期与起止时间　　　　　　　　　　　　　　　　工位 / 产线 / 班次</div>
+<div class="fill">滑槽号 / 车型代码 / 动作　　　　　　　　　　　　影响范围</div>
+<div class="fill">预期结果　　　　　　　　　　　　　　　　　　 实际现象</div>
+<div class="fill">PLC 状态　　　　　　　　　 服务端状态　　　　 最近正常时间</div>
+<div class="fill">首条异常原文及时间</div>
+<div class="fill">已核实的最后一步　　　　　　　　　　　　　　 仍待确认的内容</div>
+<div class="fill">恢复时间 / 新记录核对结果　　　　　　　　　　 接收人 / 跟进时间</div>
+<div class="alert"><strong>交接材料</strong>　附异常前后各 5 分钟的日志片段、状态和测试窗口截图、必要的 CSV 行或查询结果。只通过批准的渠道发送，遮盖账号、地址和无关生产信息。不要附密码、完整配置文件或数据库备份。</div>
+</main>
+<footer><a href="#p1">AGT　/　现场排查速查表</a><span>日志与数据库　·　2026.12</span><b>06 / 06</b></footer>
+</article>
+</body>
+</html>
