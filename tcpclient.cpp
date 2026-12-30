@@ -18298,12 +18298,15 @@ QJsonObject tcpClient::buildProjectGroupData()
     QList<QString> modelNames = realOutCount.keys();
     std::sort(modelNames.begin(), modelNames.end());
     for (const QString &modelName : modelNames) {
+        // ASSY 与滑槽共用当前班次的实件、空托盘卡片托数，包含人工修正。
+        const int realCount = realOutCount.value(modelName);
+        const int emptyCount = emptyInCount.value(modelName);
         QJsonObject modelData;
         modelData["model_name"] = modelName;
-        modelData["real_tray_out"] = realOutCount.value(modelName);
-        modelData["empty_tray_in"] = emptyInCount.value(modelName);
-        modelData["real_tray_in"] = 0;
-        modelData["empty_tray_out"] = 0;
+        modelData["real_tray_out"] = realCount;
+        modelData["empty_tray_in"] = emptyCount;
+        modelData["real_tray_in"] = realCount;
+        modelData["empty_tray_out"] = emptyCount;
         statisticsArray.append(modelData);
     }
 
